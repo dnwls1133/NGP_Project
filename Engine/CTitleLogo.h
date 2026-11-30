@@ -11,6 +11,7 @@ public:
     virtual ~CTitleLogo() override;
 
     [[nodiscard]] float GetImageCenterX() const;
+    [[nodiscard]] float GetOffscreenTopY() const;
 
     virtual void render(HDC canvas_) override;
 

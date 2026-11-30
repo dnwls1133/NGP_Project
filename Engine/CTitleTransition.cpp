@@ -64,6 +64,10 @@ void CTitleTransition::Close()
     {
         const float delta = CTimeMgr::GetInst()->GetfDT() / FadeDuration;
         m_alpha = std::clamp(m_alpha - delta, 0.f, 1.f);
+        if (m_onRevealProgress)
+        {
+            m_onRevealProgress(1.f - m_alpha);
+        }
         return m_alpha == 0.f;
     });
 }

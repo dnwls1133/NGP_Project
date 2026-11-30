@@ -18,6 +18,8 @@ public:
     void Render(HDC dc) override;
     void RenderOverlay(HDC dc);
 
+    std::function<void(float)>& OnRevealProgress() noexcept { return m_onRevealProgress; }
+
 private:
     void LoadOpeningFrame();
     void LoadTitleFrame();
@@ -28,6 +30,7 @@ private:
     static constexpr float FrameDuration = 0.05f;
     static constexpr float FadeDuration = 1.f;
 
+    std::function<void(float)> m_onRevealProgress;
     CTexture* m_texture = nullptr;
     CTexture* m_whiteTexture = nullptr;
     std::size_t m_currentFrame = 0;
