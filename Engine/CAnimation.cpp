@@ -47,7 +47,7 @@ void CAnimation::update()
 	}
 }
 
-void CAnimation::render(HDC _dc)
+void CAnimation::render(HDC _dc, bool drawWhite)
 {
 	if (m_bFinish)
 		return;
@@ -75,7 +75,7 @@ void CAnimation::render(HDC _dc)
 		, (int)(vRenderPos.y - m_vecFrm[m_iCurFrm].vSlicce.y / 2.f)
 		, (int)(m_vecFrm[m_iCurFrm].vSlicce.x )
 		, (int)(m_vecFrm[m_iCurFrm].vSlicce.y )
-		, m_pTex->GetDC()
+		, drawWhite ? m_pTex->GetWhiteDC() : m_pTex->GetDC()
 		, (int)m_vecFrm[m_iCurFrm].vLT.x
 		, (int)m_vecFrm[m_iCurFrm].vLT.y
 		, (int)m_vecFrm[m_iCurFrm].vSlicce.x

@@ -125,6 +125,19 @@ namespace host
         protocol::PlayerInputPayload payload{};
     };
 
+    // 11/29: 채택된 호스트 입력 기록 (틱, 슬롯, 이동/발사, 순번, 외부 수신 시각)
+    struct AcceptedInputRecord
+    {
+        std::uint32_t hostTick = 0;
+        protocol::PlayerSlot playerId = 0;
+        std::uint8_t moveBits = 0;
+        std::uint8_t fireHeld = 0;
+        std::uint32_t inputSequence = 0;
+        std::uint64_t receivedTimeMs = 0;
+
+        bool operator==(const AcceptedInputRecord&) const = default;
+    };
+
     class InputScript
     {
     public:
@@ -163,6 +176,23 @@ namespace host
                 }
             }
             return matched;
+        }
+
+        // 11/29: 기준 호스트 입력 기록을 틱별 재생 스크립트로 변환
+        static InputScript FromAcceptedLog(const std::vector<AcceptedInputRecord>& log)
+        {
+            InputScript replay;
+            for (const AcceptedInputRecord& rec : log)
+            {
+                replay.ScheduleInput(
+                    rec.hostTick,
+                    rec.playerId,
+                    rec.moveBits,
+                    rec.fireHeld,
+                    rec.inputSequence,
+                    rec.receivedTimeMs);
+            }
+            return replay;
         }
 
     private:
@@ -360,6 +390,7 @@ namespace host
             m_objects.clear();
             m_pendingSpawns.clear();
             m_pendingDespawns.clear();
+            m_acceptedInputLog.clear();
         }
 
         // 생성 요청: 틱 도중 컨테이너를 재할당하지 않고 대기열에 넣은 뒤, 틱 종료 경계에서 반영
@@ -946,6 +977,14 @@ namespace host
             m_lastValidReceivedTimeMs[slot] = receivedTimeMs;
             m_lastAppliedMoveBits[slot] = payload.moveBits;
             m_lastAppliedFireHeld[slot] = payload.fireHeld;
+            m_acceptedInputLog.push_back(AcceptedInputRecord{
+               m_hostTick,
+               slot,
+               payload.moveBits,
+               payload.fireHeld,
+               payload.inputSequence,
+               receivedTimeMs
+                });
             return InputRejectReason::None;
         }
 
@@ -958,7 +997,12 @@ namespace host
         {
             return (slot < protocol::MAX_PROTOCOL_PLAYERS) ? m_lastValidReceivedTimeMs[slot] : 0;
         }
-        
+
+        const std::vector<AcceptedInputRecord>& GetAcceptedInputLog() const noexcept
+        {
+            return m_acceptedInputLog;
+        }
+
         // 아직 반영되지 않은 생성 대기열을 즉시 틱 시작 전 초기 배치용으로 플러시할 때 사용
         void FlushLifecycleAtTickEnd(net::ISendSink& sendSink)
         {
@@ -1156,11 +1200,36 @@ namespace host
             // Step 7: 틱 종료 경계에서 안전한 생성/삭제 및 슬롯 참조 정리 수행 (render가 아닌 시뮬레이션 틱 경계)
             FlushLifecycleAtTickEnd(sendSink);
 
-            // 11/25: 틱 종료 후 공동 승패 집계 (보스 사망 + 전우너 사망 동일 틱은 승리 우선)
+           
+
+            // 11/25 ~ 11/26: 틱 종료 후 공동 승패 집계 및 RESULT(TCP) 1회 전송
             if (!m_teamOutcome.has_value()) {
                 m_teamOutcome = EvaluateTeamOutcome(m_bossDefeated, AreAllPlayersDead());
-            }
 
+                if (m_teamOutcome.has_value()) {
+                    protocol::Message resultMsg{};
+                    resultMsg.header.magic = protocol::MAGIC;
+                    resultMsg.header.version = protocol::VERSION;
+                    resultMsg.header.type = protocol::MessageType::RESULT;
+                    resultMsg.header.flags = protocol::FLAGS_NONE;
+                    resultMsg.header.totalBytes = 44;
+                    resultMsg.header.sessionId = m_sessionId;
+                    resultMsg.header.roundId = 1;
+                    resultMsg.header.sequence = m_nextSequence++;
+                    resultMsg.header.hostTick = currentTick;
+                    resultMsg.header.reserved = protocol::RESERVED_VALUE;
+
+                    protocol::ResultPayload payload{};
+                    payload.eventId = m_nextEventId++;
+                    payload.outcome = *m_teamOutcome;
+                    payload.reserved0 = 0;
+                    payload.reserved1 = 0;
+                    payload.finalTeamScore = m_teamScore;
+                    resultMsg.payload = payload;
+
+                    sendSink.EnqueueSend(net::Channel::Tcp, resultMsg);
+                }
+            }
 
             // Step 8: 20Hz 주기(3틱마다)이고 활성 객체가 존재하면 STATE_SNAPSHOT 배치 발행
             if ((currentTick % STATE_PUBLISH_INTERVAL_TICKS) == 0 && !m_objects.empty())
@@ -1236,5 +1305,6 @@ namespace host
         std::vector<HostObjectValue> m_objects;
         std::vector<HostObjectValue> m_pendingSpawns;
         std::vector<PendingDespawnEntry> m_pendingDespawns;
+        std::vector<AcceptedInputRecord> m_acceptedInputLog;
     };
 }
