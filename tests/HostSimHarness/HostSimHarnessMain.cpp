@@ -1417,6 +1417,67 @@ namespace
                 counters);
         }
     }
+
+    void RunHostSim1129Suite(TestCounters& counters)
+    {
+        using namespace host;
+        using namespace protocol;
+
+        // 1. 기준 호스트 입력 기록(외부 수신 시각 포함)을 지연/저FPS 환경에서 틱별 재생해도 권위 상태가 100% 일치함 확인
+        {
+            // (a) 기준 실행: 60FPS(16.67ms x 18프레임, externalRenderFdt = 0.016f)
+            InputScript refScript;
+            CaptureSink refSink;
+            HostSimEngine refEngine{ 1000 };
+
+            const ObjectId refP0 = refEngine.RequestSpawn(NetObjectKind::PLAYER, 1, 0, FixedVec2{ 10'000, 50'000 }, {}, 3, 2);
+            const ObjectId refP1 = refEngine.RequestSpawn(NetObjectKind::PLAYER, 1, 1, FixedVec2{ 20'000, 50'000 }, {}, 3, 2);
+            refEngine.FlushLifecycleAtTickEnd(refSink);
+
+            // 지연이 포함된 외부 수신 시각(receivedTimeMs)으로 입력 기록 생성
+            refScript.ScheduleInput(1, 0, MoveBit::RIGHT, 1, 1, 16);
+            refScript.ScheduleInput(1, 1, MoveBit::LEFT, 1, 1, 116);   // +100ms 지연 수신 시각
+            refScript.ScheduleInput(7, 0, MoveBit::UP, 1, 2, 120);
+            refScript.ScheduleInput(10, 1, MoveBit::DOWN, 0, 2, 266);  // +100ms 지연 수신 시각
+
+            for (int i = 0; i < 18; ++i)
+                refEngine.StepFrame(16'667, refScript, refSink, 0.016f);
+
+            const auto& refLog = refEngine.GetAcceptedInputLog();
+
+            // (b) 재생 실행: 동일 채택 입력 기록을 저FPS/프레임 뭉침(83.33ms x 3 + 50ms x 1 = 18틱, externalRenderFdt = 0.250f)으로 재생
+            InputScript replayScript = InputScript::FromAcceptedLog(refLog);
+            CaptureSink replaySink;
+            HostSimEngine replayEngine{ 1000 };
+
+            const ObjectId repP0 = replayEngine.RequestSpawn(NetObjectKind::PLAYER, 1, 0, FixedVec2{ 10'000, 50'000 }, {}, 3, 2);
+            const ObjectId repP1 = replayEngine.RequestSpawn(NetObjectKind::PLAYER, 1, 1, FixedVec2{ 20'000, 50'000 }, {}, 3, 2);
+            replayEngine.FlushLifecycleAtTickEnd(replaySink);
+
+            replayEngine.StepFrame(83'334, replayScript, replaySink, 0.250f); // 5틱
+            replayEngine.StepFrame(83'334, replayScript, replaySink, 0.250f); // 10틱
+            replayEngine.StepFrame(83'334, replayScript, replaySink, 0.250f); // 15틱
+            replayEngine.StepFrame(50'000, replayScript, replaySink, 0.004f); // 18틱
+
+            const bool logMatches = (refLog.size() == 4)
+                && (replayEngine.GetAcceptedInputLog() == refLog)
+                && (refLog[1].receivedTimeMs == 116)
+                && (refLog[3].receivedTimeMs == 266);
+
+            const bool stateMatches =
+                (refEngine.GetHostTick() == 18 && replayEngine.GetHostTick() == 18)
+                && (refEngine.FindObjectById(refP0)->pos == replayEngine.FindObjectById(repP0)->pos)
+                && (refEngine.FindObjectById(refP1)->pos == replayEngine.FindObjectById(repP1)->pos)
+                && (refEngine.GetActiveObjects().size() == replayEngine.GetActiveObjects().size())
+                && (!refSink.GetCapturedBatches().empty() && !replaySink.GetCapturedBatches().empty())
+                && (std::get<StateSnapshotPayload>(refSink.GetCapturedBatches().back().parts[0].payload)
+                    == std::get<StateSnapshotPayload>(replaySink.GetCapturedBatches().back().parts[0].payload));
+
+            Check(logMatches && stateMatches,
+                "HostSim1129: Replays accepted host input log with external receive timestamps identically across delay and render FPS changes",
+                counters);
+        }
+    }
 }
 
 int main()
@@ -1445,6 +1506,7 @@ int main()
     RunHostSim1126Suite(counters);
     RunHostSim1127Suite(counters);
     RunHostSim1128Suite(counters);
+    RunHostSim1129Suite(counters);
     std::cout << "-------------------------------------------------------------------\n";
     std::cout << "Passed: " << counters.passed << '\n';
     std::cout << "Failed: " << counters.failed << '\n';
