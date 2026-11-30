@@ -1,6 +1,7 @@
 ﻿#include "pch.h"
 #include "CScene_Manual.h"
 #include "CCore.h"
+#include "CPanelUI.h"
 #include "CRankMgr.h"
 #include "CMenuItem.h";
 #include "CTexture.h"
@@ -26,7 +27,7 @@ void CScene_Manual::Enter()
         L"texture\\Sprite_Background_Manual.png"
     );
 
-    m_pPanel = CResMgr::GetInst()->LoadTexture(
+    auto* panelTexture = CResMgr::GetInst()->LoadTexture(
         L"Manuel Panel",
         L"texture\\Panels\\Sprite_Panel_Manual.png"
     );
@@ -43,7 +44,12 @@ void CScene_Manual::Enter()
         },
         (DWORD_PTR)0, (DWORD_PTR)0
     );
-    AddObject(m_pBackButton, GROUP_TYPE::UI);
+    auto* panel = new CPanelUI(*panelTexture);
+    panel->SetPos(Vec2(0.f, 0.f));
+    panel->SetScale(CCore::GetInst()->GetResolution());
+    panel->AddChild(m_pBackButton);
+    panel->PlayEntrance();
+    AddObject(panel, GROUP_TYPE::UI);
 
     m_pTheme = CResMgr::GetInst()->LoadSound(L"Menu Theme", L"sound\\BGM\\BGM_MenuTheme.mp3");
     CSoundMgr::GetInst()->PlayBGM(m_pTheme, true);
@@ -78,34 +84,6 @@ void CScene_Manual::render(HDC canvas_)
             transparentColor
         );
     }
-    {
-        const Vec2 resolution = CCore::GetInst()->GetResolution();
-        const Vec2 position = (Vec2(resolution.x / 2.0f, resolution.y / 2.0f));   // 중심 위치
-        const Vec2 scale = (Vec2(resolution.x, resolution.y));    // 출력 크기 (픽셀 단위)
-
-        const int width = m_pPanel->Width();
-        const int height = m_pPanel->Height();
-
-        const int drawWidth = static_cast<int>(scale.x);
-        const int drawHeight = static_cast<int>(scale.y);
-
-        const int drawX = static_cast<int>(position.x - drawWidth / 2.0f);
-        const int drawY = static_cast<int>(position.y - drawHeight / 2.0f);
-
-        // 투명색 지정 (예: RGB(255, 0, 255) - 보라색)
-        COLORREF transparentColor = RGB(255, 0, 255);
-
-        TransparentBlt(
-            canvas_,
-            drawX, drawY,
-            drawWidth, drawHeight,              // 출력 크기
-            m_pPanel->GetDC(),
-            0, 0,
-            width, height,                      // 원본 크기
-            transparentColor
-        );
-    }
-
     CScene::render(canvas_);
 }
 

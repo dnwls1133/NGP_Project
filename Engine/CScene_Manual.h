@@ -19,7 +19,6 @@ public:
 
 private:
     CTexture* m_pBackground;
-    CTexture* m_pPanel;
     CSound* m_pTheme;
     CMenuItem* m_pBackButton;
 

@@ -30,7 +30,6 @@ public:
 
 private:
     CTexture* m_pBackground;
-    CTexture* m_pPanel = nullptr;
     CTexture* m_pRoomCodeLogo = nullptr;
     CTexture* m_pWaitPlayerLogo = nullptr;
     CTexture* m_pEnterPlayerLogo = nullptr;
@@ -51,6 +50,7 @@ private:
     void SubmitClientAction();
     void SubmitReady(bool ready);
     void SubmitHostStart();
+    void RenderPanelContents(HDC dc, Vec2 panelPos, int targetTop);
     void UpdateActionButtons();
     void LogSessionState();
     void ResumeHostWaiting();

@@ -37,7 +37,7 @@ void CScene_Tool::Enter()
 
 	Vec2 vResolution = CCore::GetInst()->GetResolution();
 	// UI 하나 만들어보기
-	CUI* pPanelUI = new CPanelUI;
+	auto* pPanelUI = new CPanelUI;
 	pPanelUI->SetName(L"ParentUI");
 	pPanelUI->SetScale(Vec2(300.f,150.f));
 	pPanelUI->SetPos(Vec2(vResolution.x - pPanelUI->GetScale().x,0.f));
@@ -49,6 +49,7 @@ void CScene_Tool::Enter()
 	//pBtnUI->SetClickedCallBack(ChangeScene,0,0);
     ((CBtnUI*)pBtnUI)->SetClickedCallBack(this, (SCENE_MEMFUNC)&CScene_Tool::SaveTileData);
 	pPanelUI->AddChild(pBtnUI);
+	pPanelUI->PlayEntrance();
 	AddObject(pPanelUI, GROUP_TYPE::UI);
     int a = 0;
 

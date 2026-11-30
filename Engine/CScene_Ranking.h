@@ -18,8 +18,9 @@ public:
     virtual void Exit() override;
 
 private:
+    void RenderScores(HDC canvas_, Vec2 panelPos);
+
     CTexture* m_pBackground;
-    CTexture* m_pPanel;
     CSound* m_pTheme;
 
     HFONT m_hScoreFont;         // 점수용
