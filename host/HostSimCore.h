@@ -125,6 +125,19 @@ namespace host
         protocol::PlayerInputPayload payload{};
     };
 
+    // 11/29: 채택된 호스트 입력 기록 (틱, 슬롯, 이동/발사, 순번, 외부 수신 시각)
+    struct AcceptedInputRecord
+    {
+        std::uint32_t hostTick = 0;
+        protocol::PlayerSlot playerId = 0;
+        std::uint8_t moveBits = 0;
+        std::uint8_t fireHeld = 0;
+        std::uint32_t inputSequence = 0;
+        std::uint64_t receivedTimeMs = 0;
+
+        bool operator==(const AcceptedInputRecord&) const = default;
+    };
+
     class InputScript
     {
     public:
@@ -163,6 +176,23 @@ namespace host
                 }
             }
             return matched;
+        }
+
+        // 11/29: 기준 호스트 입력 기록을 틱별 재생 스크립트로 변환
+        static InputScript FromAcceptedLog(const std::vector<AcceptedInputRecord>& log)
+        {
+            InputScript replay;
+            for (const AcceptedInputRecord& rec : log)
+            {
+                replay.ScheduleInput(
+                    rec.hostTick,
+                    rec.playerId,
+                    rec.moveBits,
+                    rec.fireHeld,
+                    rec.inputSequence,
+                    rec.receivedTimeMs);
+            }
+            return replay;
         }
 
     private:
@@ -360,6 +390,7 @@ namespace host
             m_objects.clear();
             m_pendingSpawns.clear();
             m_pendingDespawns.clear();
+            m_acceptedInputLog.clear();
         }
 
         // 생성 요청: 틱 도중 컨테이너를 재할당하지 않고 대기열에 넣은 뒤, 틱 종료 경계에서 반영
@@ -946,6 +977,14 @@ namespace host
             m_lastValidReceivedTimeMs[slot] = receivedTimeMs;
             m_lastAppliedMoveBits[slot] = payload.moveBits;
             m_lastAppliedFireHeld[slot] = payload.fireHeld;
+            m_acceptedInputLog.push_back(AcceptedInputRecord{
+               m_hostTick,
+               slot,
+               payload.moveBits,
+               payload.fireHeld,
+               payload.inputSequence,
+               receivedTimeMs
+                });
             return InputRejectReason::None;
         }
 
@@ -958,7 +997,12 @@ namespace host
         {
             return (slot < protocol::MAX_PROTOCOL_PLAYERS) ? m_lastValidReceivedTimeMs[slot] : 0;
         }
-        
+
+        const std::vector<AcceptedInputRecord>& GetAcceptedInputLog() const noexcept
+        {
+            return m_acceptedInputLog;
+        }
+
         // 아직 반영되지 않은 생성 대기열을 즉시 틱 시작 전 초기 배치용으로 플러시할 때 사용
         void FlushLifecycleAtTickEnd(net::ISendSink& sendSink)
         {
@@ -1261,5 +1305,6 @@ namespace host
         std::vector<HostObjectValue> m_objects;
         std::vector<HostObjectValue> m_pendingSpawns;
         std::vector<PendingDespawnEntry> m_pendingDespawns;
+        std::vector<AcceptedInputRecord> m_acceptedInputLog;
     };
 }

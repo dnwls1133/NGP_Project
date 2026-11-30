@@ -1356,6 +1356,213 @@ namespace
                 counters);
         }
     }
+
+    void RunHostSim1128Suite(TestCounters& counters)
+    {
+        using namespace host;
+        using namespace protocol;
+
+        // 1. 4주차 통합: 보스 등장 -> 2페이즈 전환 -> 보스 사망+전원 사망 동시 틱 VICTORY & RESULT 1회 -> 종료 후 자원 정리
+        {
+            InputScript script;
+            CaptureSink sink;
+            HostSimEngine engine{ 1000 };
+
+            engine.RequestSpawn(NetObjectKind::PLAYER, 1, 0, FixedVec2{ 10'000, 30'000 }, {}, 1, 4000);
+            engine.RequestSpawn(NetObjectKind::PLAYER, 1, 1, FixedVec2{ 20'000, 30'000 }, {}, 1, 4000);
+            const ObjectId bossId = engine.TrySpawnScheduledBoss(BOSS_SPAWN_TICK);
+            const ObjectId projPhase2 = engine.RequestSpawn(NetObjectKind::PROJ_PLAYER, 1, 0, FixedVec2{ 27'000, -20'000 }, {}, 1, 4000);
+            const ObjectId projFinish = engine.RequestSpawn(NetObjectKind::PROJ_PLAYER, 1, 1, FixedVec2{ 27'000, -20'000 }, {}, 1, 4000);
+            engine.FlushLifecycleAtTickEnd(sink);
+
+            // 30틱 진입 -> IDLE(0) -> MBOSS0(10)
+            for (int i = 0; i < 6; ++i)
+                engine.StepFrame(83'334, script, sink);
+
+            // 첫 타격(4000): HP 8000 -> 4000, MBOSS0 -> MBOSS1 1회 전환
+            engine.ApplyProjectileHit(projPhase2, bossId, sink);
+            const bool phase2Ok = engine.EvaluateBossFsmTransition(bossId);
+
+            // 동시 틱: 플레이어 전원 사망 + 보스 처치 -> 틱 종료 집계에서 VICTORY 우선 & RESULT 1회 발행
+            engine.ApplyDamageToPlayer(0, 1);
+            engine.ApplyDamageToPlayer(1, 1);
+            engine.ApplyProjectileHit(projFinish, bossId, sink);
+            engine.StepFrame(83'334, script, sink); // 연속 5틱 진행
+
+            int resultCount = 0;
+            ResultPayload confirmed{};
+            for (const auto& entry : sink.GetCapturedMessages())
+            {
+                if (entry.channel == net::Channel::Tcp && entry.message.header.type == MessageType::RESULT)
+                {
+                    ++resultCount;
+                    confirmed = std::get<ResultPayload>(entry.message.payload);
+                }
+            }
+
+            // 종료 후 씬·세션 자원 정리 및 Stop 이후 송신 차단(NotRunning) 확인
+            engine.TransitionScene();
+            sink.GetInnerFakeSink().Stop();
+            const bool stoppedBlocksSend =
+                (sink.GetInnerFakeSink().EnqueueSend(net::Channel::Tcp, Message{}) == net::SendResult::NotRunning);
+
+            Check(bossId != 0 && phase2Ok
+                && resultCount == 1
+                && confirmed.outcome == MatchOutcome::VICTORY
+                && confirmed.finalTeamScore == 1500
+                && engine.GetActiveObjects().empty()
+                && !engine.GetTeamOutcome().has_value()
+                && stoppedBlocksSend,
+                "HostSim1128: Integrates boss spawn/phase2, same-tick VICTORY RESULT once, and post-exit session/scene cleanup",
+                counters);
+        }
+    }
+
+    void RunHostSim1129Suite(TestCounters& counters)
+    {
+        using namespace host;
+        using namespace protocol;
+
+        // 1. 기준 호스트 입력 기록(외부 수신 시각 포함)을 지연/저FPS 환경에서 틱별 재생해도 권위 상태가 100% 일치함 확인
+        {
+            // (a) 기준 실행: 60FPS(16.67ms x 18프레임, externalRenderFdt = 0.016f)
+            InputScript refScript;
+            CaptureSink refSink;
+            HostSimEngine refEngine{ 1000 };
+
+            const ObjectId refP0 = refEngine.RequestSpawn(NetObjectKind::PLAYER, 1, 0, FixedVec2{ 10'000, 50'000 }, {}, 3, 2);
+            const ObjectId refP1 = refEngine.RequestSpawn(NetObjectKind::PLAYER, 1, 1, FixedVec2{ 20'000, 50'000 }, {}, 3, 2);
+            refEngine.FlushLifecycleAtTickEnd(refSink);
+
+            // 지연이 포함된 외부 수신 시각(receivedTimeMs)으로 입력 기록 생성
+            refScript.ScheduleInput(1, 0, MoveBit::RIGHT, 1, 1, 16);
+            refScript.ScheduleInput(1, 1, MoveBit::LEFT, 1, 1, 116);   // +100ms 지연 수신 시각
+            refScript.ScheduleInput(7, 0, MoveBit::UP, 1, 2, 120);
+            refScript.ScheduleInput(10, 1, MoveBit::DOWN, 0, 2, 266);  // +100ms 지연 수신 시각
+
+            for (int i = 0; i < 18; ++i)
+                refEngine.StepFrame(16'667, refScript, refSink, 0.016f);
+
+            const auto& refLog = refEngine.GetAcceptedInputLog();
+
+            // (b) 재생 실행: 동일 채택 입력 기록을 저FPS/프레임 뭉침(83.33ms x 3 + 50ms x 1 = 18틱, externalRenderFdt = 0.250f)으로 재생
+            InputScript replayScript = InputScript::FromAcceptedLog(refLog);
+            CaptureSink replaySink;
+            HostSimEngine replayEngine{ 1000 };
+
+            const ObjectId repP0 = replayEngine.RequestSpawn(NetObjectKind::PLAYER, 1, 0, FixedVec2{ 10'000, 50'000 }, {}, 3, 2);
+            const ObjectId repP1 = replayEngine.RequestSpawn(NetObjectKind::PLAYER, 1, 1, FixedVec2{ 20'000, 50'000 }, {}, 3, 2);
+            replayEngine.FlushLifecycleAtTickEnd(replaySink);
+
+            replayEngine.StepFrame(83'334, replayScript, replaySink, 0.250f); // 5틱
+            replayEngine.StepFrame(83'334, replayScript, replaySink, 0.250f); // 10틱
+            replayEngine.StepFrame(83'334, replayScript, replaySink, 0.250f); // 15틱
+            replayEngine.StepFrame(50'000, replayScript, replaySink, 0.004f); // 18틱
+
+            const bool logMatches = (refLog.size() == 4)
+                && (replayEngine.GetAcceptedInputLog() == refLog)
+                && (refLog[1].receivedTimeMs == 116)
+                && (refLog[3].receivedTimeMs == 266);
+
+            const bool stateMatches =
+                (refEngine.GetHostTick() == 18 && replayEngine.GetHostTick() == 18)
+                && (refEngine.FindObjectById(refP0)->pos == replayEngine.FindObjectById(repP0)->pos)
+                && (refEngine.FindObjectById(refP1)->pos == replayEngine.FindObjectById(repP1)->pos)
+                && (refEngine.GetActiveObjects().size() == replayEngine.GetActiveObjects().size())
+                && (!refSink.GetCapturedBatches().empty() && !replaySink.GetCapturedBatches().empty())
+                && (std::get<StateSnapshotPayload>(refSink.GetCapturedBatches().back().parts[0].payload)
+                    == std::get<StateSnapshotPayload>(replaySink.GetCapturedBatches().back().parts[0].payload));
+
+            Check(logMatches && stateMatches,
+                "HostSim1129: Replays accepted host input log with external receive timestamps identically across delay and render FPS changes",
+                counters);
+        }
+    }
+
+    void RunHostSim1130Suite(TestCounters& counters)
+    {
+        using namespace host;
+        using namespace protocol;
+
+        // 1. 100ms 지연 + 5% 유실 고정 패턴 -> 단절 -> 오래된/오류 입력 -> 정상 입력 복구
+        {
+            InputScript script;
+            CaptureSink sink;
+            HostSimEngine engine{ 1000 };
+
+            const ObjectId p1Id = engine.RequestSpawn(NetObjectKind::PLAYER, 1, 1, FixedVec2{ 20'000, 50'000 }, {}, 3, 2);
+            engine.FlushLifecycleAtTickEnd(sink);
+
+            // 호스트 틱 t의 시각은 t * 1000 / 60 ms
+            auto arrivalMs = [](std::uint32_t tick) { return static_cast<std::uint64_t>(tick) * 1000 / SIM_TICK_HZ; };
+
+            // 30Hz 입력 90개, 6틱(100ms) 지연, 20번째마다 유실(5%)
+            for (std::uint32_t k = 0; k < 90; ++k)
+            {
+                const std::uint32_t seq = k + 1;
+                if (seq % 20 == 0)
+                    continue;
+                const std::uint32_t arriveTick = 1 + 2 * k + 6;
+                script.ScheduleInput(arriveTick, 1, MoveBit::RIGHT, 1, seq, arrivalMs(arriveTick));
+            }
+
+            // 단절 구간: 오래된 순번 / 범위 오류 / 수신 시각 역전 입력
+            script.ScheduleInput(220, 1, MoveBit::LEFT, 1, 5, arrivalMs(220));
+            script.ScheduleInput(221, 1, 0x80, 0, 200, arrivalMs(221));
+            script.ScheduleInput(222, 1, MoveBit::LEFT, 1, 201, 100);
+            // 복구: 정상 입력 재개
+            script.ScheduleInput(240, 1, MoveBit::LEFT, 0, 91, arrivalMs(240));
+
+            auto countFireSpawns = [&]() {
+                std::size_t n = 0;
+                for (const auto& e : sink.GetCapturedMessages())
+                    if (const auto* sp = std::get_if<SpawnPayload>(&e.message.payload))
+                        if (sp->kind == NetObjectKind::PROJ_PLAYER && sp->ownerPlayerId == 1)
+                            ++n;
+                return n;
+                };
+
+            bool neverStuckWhileLive = true;
+            bool neutralAfterTimeout = true;
+            bool invalidIgnored = false;
+            std::size_t logBeforeInvalid = 0;
+            std::size_t fireAt202 = 0;
+            std::size_t fireAt239 = 0;
+            FixedVec2 posAt202{};
+            FixedVec2 posAt239{};
+
+            for (std::uint32_t tick = 1; tick <= 250; ++tick)
+            {
+                engine.StepFrame(16'667, script, sink);
+                const std::uint8_t bits = engine.GetLastAppliedMoveBits(1);
+
+                if (tick >= 7 && tick <= 202 && bits != MoveBit::RIGHT) neverStuckWhileLive = false;
+                if (tick >= 203 && tick <= 239 && bits != MoveBit::NONE) neutralAfterTimeout = false;
+                if (tick == 202) { posAt202 = engine.FindObjectById(p1Id)->pos; fireAt202 = countFireSpawns(); }
+                if (tick == 219) logBeforeInvalid = engine.GetAcceptedInputLog().size();
+                if (tick == 223)
+                    invalidIgnored = (engine.GetAcceptedInputLog().size() == logBeforeInvalid)
+                    && (engine.GetLastValidReceivedTimeMs(1) == arrivalMs(185))
+                    && (engine.GetLastAcceptedInputSeq(1) == 90)
+                    && (bits == MoveBit::NONE);
+                if (tick == 239) { posAt239 = engine.FindObjectById(p1Id)->pos; fireAt239 = countFireSpawns(); }
+            }
+
+            const FixedVec2 posAt250 = engine.FindObjectById(p1Id)->pos;
+
+            Check(neverStuckWhileLive && neutralAfterTimeout && invalidIgnored
+                && logBeforeInvalid == 86
+                && posAt239.x > 20'000 && posAt239 == posAt202
+                && fireAt202 > 0 && fireAt239 == fireAt202 && countFireSpawns() == fireAt202
+                && engine.GetLastAppliedMoveBits(1) == MoveBit::LEFT
+                && engine.GetLastValidReceivedTimeMs(1) == arrivalMs(240)
+                && engine.GetLastAcceptedInputSeq(1) == 91
+                && engine.GetAcceptedInputLog().size() == 87
+                && posAt250.x == posAt239.x - 3300,
+                "HostSim1130: Neutralizes stuck input only after 300ms of lost input, ignores stale/invalid input, and recovers on normal input",
+                counters);
+        }
+    }
 }
 
 int main()
@@ -1383,6 +1590,9 @@ int main()
     RunHostSim1125Suite(counters);
     RunHostSim1126Suite(counters);
     RunHostSim1127Suite(counters);
+    RunHostSim1128Suite(counters);
+    RunHostSim1129Suite(counters);
+    RunHostSim1130Suite(counters);
     std::cout << "-------------------------------------------------------------------\n";
     std::cout << "Passed: " << counters.passed << '\n';
     std::cout << "Failed: " << counters.failed << '\n';
