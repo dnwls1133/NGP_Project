@@ -141,29 +141,13 @@ void CMonster::finalupdate()
     CObject::finalupdate();
 }
 
-void CMonster::PlayHitAnimation()
+void CMonster::BeginHitFlash()
 {
     if (IsDead() || m_signaldead)
         return;
 
     m_bHit = true;
     dAccTime0 = 0.f;
-
-    const wchar_t* animationName;
-    switch (m_tInfo.eMType)
-    {
-    case MON_TYPE::NORMAL2: animationName = L"N2Enemy_Hit"; break;
-    case MON_TYPE::NORMAL3: animationName = L"N3Enemy_Hit"; break;
-    case MON_TYPE::NORMAL4: animationName = L"N4Enemy_Hit"; break;
-    case MON_TYPE::BOSS: animationName = L"Boss1Enemy_Hit"; break;
-    case MON_TYPE::EPIC: animationName = L"E1Enemy_Hit"; break;
-    case MON_TYPE::EPIC2: animationName = L"E2Enemy_Hit"; break;
-    default: return;
-    }
-
-    auto* animator = GetAnimator();
-    animator->LoadAnimation(std::wstring(L"animation\\") + animationName + L".anim");
-    animator->Play(animationName, true);
 }
 
 void CMonster::BeginDeath()
@@ -192,7 +176,6 @@ void CMonster::update()
         {
             dAccTime0 = 0.f;
             m_bHit = false;
-            SetAnim(m_tInfo.eMType);
         }
     }
 
@@ -222,7 +205,7 @@ void CMonster::update()
 void CMonster::render(HDC _dc)
 {
 	
-	component_render(_dc);
+	component_render(_dc, m_bHit && !m_signaldead);
 }
 
 void CMonster::CreateMissile(int type)
@@ -293,7 +276,7 @@ void CMonster::OnCollisionEnter(CCollider* _pOther)
         }
         else
         {
-            PlayHitAnimation();
+            BeginHitFlash();
         }
 
         // 11/21 호스트가 확정한 적 피격 사망 팀 점수를 COMBAT_EVENT로 큐에 등록

@@ -82,10 +82,10 @@ void CAnimator::finalupdate()
 	}
 }
 
-void CAnimator::render(HDC _dc)
+void CAnimator::render(HDC _dc, bool drawWhite)
 {
 	if (nullptr != m_pCurAnim)
 	{
-		m_pCurAnim->render(_dc);
+		m_pCurAnim->render(_dc, drawWhite);
 	}
 }

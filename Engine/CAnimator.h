@@ -25,7 +25,7 @@ public:
 
 	void update();
 	void finalupdate();
-	void render(HDC _dc);
+	void render(HDC _dc, bool drawWhite = false);
 
 public:
 	CAnimator();

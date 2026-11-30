@@ -85,7 +85,7 @@ public:
 	virtual void finalupdate();
 	virtual void render(HDC _dc);
 
-	void component_render(HDC _dc);
+	void component_render(HDC _dc, bool drawWhite = false);
 
 	virtual CObject* Clone() = 0; // 복사 생성자는 자식이있는 클래스에서 구현되어있으면 안된다.
 
