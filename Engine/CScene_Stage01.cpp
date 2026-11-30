@@ -935,50 +935,16 @@ void CScene_Stage01::render(HDC _dc)
         , (int)resolution.x
         , (int)resolution.y);
 
-    if (m_pClearCard)
+    for (CTexture* card : {m_pClearCard, m_pFailCard})
     {
-        const Vec2 resolution = CCore::GetInst()->GetResolution();
+        if (!card)
+            continue;
 
-        const Vec2 position = Vec2(resolution.x / 2.0f, resolution.y / 2.0f);  // 중심 위치
-        const Vec2 scale = Vec2(resolution.x, resolution.y);     // 출력될 크기
-
-        const int width = static_cast<int>(m_pClearCard->Width());   // 원본 너비
-        const int height = static_cast<int>(m_pClearCard->Height());  // 원본 높이
-
-        TransparentBlt(
-            _dc,
-            static_cast<int>(position.x - width / 2),
-            static_cast<int>(position.y - height / 2),
-            width,
-            height,
-            m_pClearCard->GetDC(),
-            0, 0,
-            width, height,
-            RGB(255, 0, 255)
-        );
-    }
-
-    if (m_pFailCard)
-    {
-        const Vec2 resolution = CCore::GetInst()->GetResolution();
-
-        const Vec2 position = Vec2(resolution.x / 2.0f, resolution.y / 2.0f);  // 중심 위치
-        const Vec2 scale = Vec2(resolution.x, resolution.y);     // 출력될 크기
-
-        const int width = static_cast<int>(m_pFailCard->Width());   // 원본 너비
-        const int height = static_cast<int>(m_pFailCard->Height());  // 원본 높이
-
-        TransparentBlt(
-            _dc,
-            static_cast<int>(position.x - width / 2),
-            static_cast<int>(position.y - height / 2),
-            width,
-            height,
-            m_pFailCard->GetDC(),
-            0, 0,
-            width, height,
-            RGB(255, 0, 255)
-        );
+        const auto width = static_cast<LONG>(card->Width());
+        const auto height = static_cast<LONG>(card->Height());
+        const auto x = static_cast<LONG>(resolution.x / 2.f - width / 2);
+        const auto y = static_cast<LONG>(resolution.y / 2.f - height / 2);
+        card->DrawOutlined(_dc, RECT{x, y, x + width, y + height}, RECT{0, 0, width, height});
     }
 
     float exitFadeAlpha = 0.f;

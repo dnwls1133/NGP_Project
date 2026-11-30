@@ -67,16 +67,6 @@ void CStageCard::render(HDC canvas_)
     const int drawX = static_cast<int>(position.x - drawWidth / 2.0f);
     const int drawY = static_cast<int>(position.y - drawHeight / 2.0f);
 
-    // 투명색 지정 (예: RGB(255, 0, 255) - 보라색)
-    COLORREF transparentColor = RGB(255, 0, 255);
-
-    TransparentBlt(
-        canvas_,
-        drawX, drawY,
-        drawWidth, drawHeight,              // 출력 크기
-        m_pTexture->GetDC(),
-        0, 0,
-        width, height,                      // 원본 크기
-        transparentColor
-    );
+    m_pTexture->DrawOutlined(canvas_, RECT{drawX, drawY, drawX + drawWidth, drawY + drawHeight},
+        RECT{0, 0, width, height});
 }

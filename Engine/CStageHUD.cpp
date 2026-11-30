@@ -132,9 +132,9 @@ void CStageHUD::render(HDC canvas_)
                 for (int i = 0; i < heartCount; ++i)
                 {
                     CTexture* heart = i < player->getHP() ? m_pHeartFull : m_pHeartEmpty;
-                    TransparentBlt(canvas_, healthX + i * (heartSize + heartGap), y,
-                        heartSize, heartSize, heart->GetDC(), 0, 0,
-                        heart->Width(), heart->Height(), RGB(255, 0, 255));
+                    const int heartX = healthX + i * (heartSize + heartGap);
+                    heart->DrawOutlined(canvas_, RECT{heartX, y, heartX + heartSize, y + heartSize},
+                        RECT{0, 0, static_cast<LONG>(heart->Width()), static_cast<LONG>(heart->Height())});
                 }
             }
 
