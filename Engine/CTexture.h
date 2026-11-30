@@ -1,5 +1,8 @@
 #pragma once
 #include "CResource.h"
+
+#include <array>
+#include <map>
 class CTexture :
     public CResource
 {
@@ -8,8 +11,23 @@ private:
     HBITMAP     m_hBit;
     HDC         m_whiteDC = nullptr;
     HBITMAP     m_whiteBitmap = nullptr;
+    struct OutlineFrame
+    {
+        HDC dc = nullptr;
+        HBITMAP bitmap = nullptr;
+
+        OutlineFrame() = default;
+        OutlineFrame(const OutlineFrame&) = delete;
+        OutlineFrame& operator=(const OutlineFrame&) = delete;
+        ~OutlineFrame();
+    };
+
+    std::map<std::array<LONG, 6>, OutlineFrame> m_outlineFrames;
   
     BITMAP      m_bitInfo;
+
+    HDC CreateSolidColorDC(DWORD pixelColor, HBITMAP& outBitmap);
+    bool CreateOutlineFrame(OutlineFrame& frame, int width, int height, const RECT& source);
 public:
     void Load(const wstring& _strFilePath);
     void Create(UINT _iWidth, UINT _iHeight);
@@ -19,6 +37,8 @@ public:
 
     HDC GetDC() { return m_hdc; }
     HDC GetWhiteDC();
+    void DrawOutline(HDC canvas, const RECT& destination, const RECT& source);
+    void DrawOutlined(HDC canvas, const RECT& destination, const RECT& source);
     HBITMAP GetBitmap() { return m_hBit; }
   
 public:

@@ -47,40 +47,33 @@ void CAnimation::update()
 	}
 }
 
-void CAnimation::render(HDC _dc, bool drawWhite)
+void CAnimation::render(HDC dc, bool drawWhite)
 {
-	if (m_bFinish)
-		return;
-	CObject* pObj = m_pAnimator->GetObj();
-	Vec2 vPos = pObj->GetPos();
-	Vec2 vRenderPos = CCamera::GetInst()->GetRenderPos(vPos);
-	vRenderPos += m_vecFrm[m_iCurFrm].vOffset; // Ovject Position Offset만큼 추가 이동위치
+    if (m_bFinish)
+        return;
 
+    const tAnimFrm& frame = m_vecFrm[m_iCurFrm];
+    Vec2 renderPos = CCamera::GetInst()->GetRenderPos(m_pAnimator->GetObj()->GetPos());
+    renderPos += frame.vOffset;
 
-	
-	int iWidith = (int)m_pTex->Width();
-	int iHeight = (int)m_pTex->Height();
+    const int width = static_cast<int>(frame.vSlicce.x);
+    const int height = static_cast<int>(frame.vSlicce.y);
+    const POINT dest = {
+        static_cast<LONG>(renderPos.x - frame.vSlicce.x / 2.f),
+        static_cast<LONG>(renderPos.y - frame.vSlicce.y / 2.f)
+    };
+    const LONG sourceX = static_cast<LONG>(frame.vLT.x);
+    const LONG sourceY = static_cast<LONG>(frame.vLT.y);
 
+    if (m_pAnimator->IsOutlineEnabled())
+    {
+        m_pTex->DrawOutline(dc, RECT{dest.x, dest.y, dest.x + width, dest.y + height},
+            RECT{sourceX, sourceY, sourceX + width, sourceY + height});
+    }
 
-	//BitBlt(_dc, int(vPos.x - (float)(iWidith / 2))
-	//	, int(vPos.y - (float)(iHeight / 2))
-	//	, iWidith, iHeight
-	//	, m_pTex->GetDC()
-	//	, 0, 0, SRCCOPY);
-
-	
-	
-	TransparentBlt(_dc
-		, (int)(vRenderPos.x - m_vecFrm[m_iCurFrm].vSlicce.x / 2.f)
-		, (int)(vRenderPos.y - m_vecFrm[m_iCurFrm].vSlicce.y / 2.f)
-		, (int)(m_vecFrm[m_iCurFrm].vSlicce.x )
-		, (int)(m_vecFrm[m_iCurFrm].vSlicce.y )
-		, drawWhite ? m_pTex->GetWhiteDC() : m_pTex->GetDC()
-		, (int)m_vecFrm[m_iCurFrm].vLT.x
-		, (int)m_vecFrm[m_iCurFrm].vLT.y
-		, (int)m_vecFrm[m_iCurFrm].vSlicce.x
-		, (int)m_vecFrm[m_iCurFrm].vSlicce.y
-		, RGB(255,0,255));
+    TransparentBlt(dc, dest.x, dest.y, width, height,
+        drawWhite ? m_pTex->GetWhiteDC() : m_pTex->GetDC(),
+        sourceX, sourceY, width, height, RGB(255, 0, 255));
 }
 
 void CAnimation::Create(CTexture* _pTex, Vec2 _vLT, Vec2 _vSliceSize, Vec2 _vStep, float _fDuration, UINT _iFrameCount)
