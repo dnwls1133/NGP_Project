@@ -73,13 +73,21 @@ void CScene_Title::ShowTitle()
 {
     m_CurrentState = EState::Title;
 
-    auto m_pLogo = new CTitleLogo();
-    m_pLogo->SetName(L"Game Logo");
-    m_pLogo->SetPos(Vec2(150.0f, 50.0f));
-    m_pLogo->SetScale(Vec2(404.6f, 352.8f));
-    AddObject(m_pLogo, GROUP_TYPE::UI);
+    auto* logo = new CTitleLogo();
+    const Vec2 target(150.0f, 50.0f);
+    logo->SetName(L"Game Logo");
+    logo->SetScale(Vec2(404.6f, 352.8f));
+    const float startY = logo->GetOffscreenTopY();
+    logo->SetPos(Vec2(target.x, startY));
+    AddObject(logo, GROUP_TYPE::UI);
 
-    const float logoCenterX = m_pLogo->GetImageCenterX();
+    m_titleTransition.OnRevealProgress() = [logo, target, startY](float progress)
+    {
+        const float easedProgress = progress * progress * (3.f - 2.f * progress);
+        logo->SetPos(Vec2(target.x, std::lerp(startY, target.y, easedProgress)));
+    };
+
+    const float logoCenterX = logo->GetImageCenterX();
     for (CTitleMenu* menu : {m_pFirstMenu, m_pSecondMenu})
     {
         for (CUI* item : menu->GetChildUI())

@@ -26,6 +26,13 @@ float CTitleLogo::GetImageCenterX() const
     return GetImageLeft(GetPos().x) + drawWidth * 0.5f;
 }
 
+float CTitleLogo::GetOffscreenTopY() const
+{
+    const float drawHeight = GetScale().y;
+    const float sourceHeight = m_pTexture ? static_cast<float>(m_pTexture->Height()) : drawHeight;
+    return -(drawHeight + sourceHeight) * 0.5f;
+}
+
 int CTitleLogo::GetImageLeft(float positionX) const
 {
     const float sourceWidth = static_cast<float>(m_pTexture->Width());

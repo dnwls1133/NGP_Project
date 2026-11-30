@@ -4,6 +4,7 @@
 #include "CCore.h"
 #include "CKeyMgr.h"
 #include "CMenuItem.h"
+#include "CPanelUI.h"
 #include "CPathMgr.h"
 #include "CResMgr.h"
 #include "CSoundMgr.h"
@@ -65,10 +66,6 @@ void CScene_Lobby::Enter()
             L"Ranking Background",
             L"texture\\Sprite_Background_Rankings.png"
         );
-        m_pPanel = CResMgr::GetInst()->LoadTexture(
-            L"Lobby Panel",
-            L"texture\\Panels\\Sprite_Panel_Lobby.png"
-        );
     }
     // 배경 음악 로드
     {
@@ -123,8 +120,26 @@ void CScene_Lobby::Enter()
     if (!session.IsHost())
         std::cout << "[CLIENT] Enter room code, then press Enter\n";
 
+    auto* panelTexture = CResMgr::GetInst()->LoadTexture(
+        L"Lobby Panel", L"texture\\Panels\\Sprite_Panel_Lobby.png");
+    const Vec2 resolution = CCore::GetInst()->GetResolution();
+    constexpr int panelTextureHeight = 1080;
+    constexpr int panelSourceTop = 83;
+    constexpr int panelSourceBottom = 1057;
+    constexpr int panelSourceHeight = panelSourceBottom - panelSourceTop;
+    const int panelHeight = static_cast<int>(std::lround(resolution.y * panelSourceHeight / panelTextureHeight));
+    const int panelTop = (static_cast<int>(resolution.y) - panelHeight) / 2;
+    auto* panel = new CPanelUI(*panelTexture,
+        RECT{0, panelSourceTop, static_cast<LONG>(panelTexture->Width()), panelSourceBottom});
+    panel->SetPos(Vec2(0.f, static_cast<float>(panelTop)));
+    panel->SetScale(Vec2(resolution.x, static_cast<float>(panelHeight)));
+    panel->SetContentRenderer([this, panelTop](HDC dc, Vec2 pos)
+    {
+        RenderPanelContents(dc, pos, panelTop);
+    });
+
     const Vec2 buttonSize(210.0f, 70.0f);
-    const Vec2 actionPosition(985.0f, 684.0f);
+    const Vec2 actionPosition(985.0f, 684.0f - panelTop);
 
     m_startButton = new CMenuItem(
         CResMgr::GetInst()->LoadTexture(L"Start Idle", L"texture\\Menu Items\\Start Game\\Sprite_Label_StartGame_0.png"),
@@ -137,7 +152,7 @@ void CScene_Lobby::Enter()
             reinterpret_cast<CScene_Lobby*>(context)->SubmitHostStart();
         }, reinterpret_cast<DWORD_PTR>(this), 0
     );
-    AddObject(m_startButton, GROUP_TYPE::UI);
+    panel->AddChild(m_startButton);
 
     m_readyButton = new CMenuItem(
         CResMgr::GetInst()->LoadTexture(L"Ready Idle", L"texture\\Menu Items\\Ready Game\\Sprite_Label_ReadyGame_0.png"),
@@ -149,13 +164,13 @@ void CScene_Lobby::Enter()
         {
             reinterpret_cast<CScene_Lobby*>(context)->SubmitClientAction();
         }, reinterpret_cast<DWORD_PTR>(this), 0);
-    AddObject(m_readyButton, GROUP_TYPE::UI);
+    panel->AddChild(m_readyButton);
 
     m_backButton = new CMenuItem(
         CResMgr::GetInst()->LoadTexture(L"Back Idle", L"texture\\Menu Items\\Go Back\\Sprite_Label_GoBack_0.png"),
         CResMgr::GetInst()->LoadTexture(L"Back Hover", L"texture\\Menu Items\\Go Back\\Sprite_Label_GoBack_1.png")
     );
-    m_backButton->SetPos(Vec2(983.0f, 784.0f));
+    m_backButton->SetPos(Vec2(983.0f, 784.0f - panelTop));
     m_backButton->SetScale(buttonSize);
     m_backButton->SetClickedCallBack(
         [](DWORD_PTR context, DWORD_PTR)
@@ -169,7 +184,9 @@ void CScene_Lobby::Enter()
         },
         reinterpret_cast<DWORD_PTR>(this), 0
     );
-    AddObject(m_backButton, GROUP_TYPE::UI);
+    panel->AddChild(m_backButton);
+    panel->PlayEntrance();
+    AddObject(panel, GROUP_TYPE::UI);
 
     UpdateActionButtons();
 }
@@ -415,17 +432,14 @@ void CScene_Lobby::render(HDC _dc)
         );
     }
 
-    constexpr int panelTextureHeight = 1080;
-    constexpr int panelSourceTop = 83;
-    constexpr int panelSourceBottom = 1057;
-    constexpr int panelSourceHeight = panelSourceBottom - panelSourceTop;
-    const int panelHeight = static_cast<int>(std::lround(resolution.y * panelSourceHeight / panelTextureHeight));
-    const int panelTop = (static_cast<int>(resolution.y) - panelHeight) / 2;
-    if (m_pPanel)
-    {
-        TransparentBlt(_dc, 0, panelTop, static_cast<int>(resolution.x), panelHeight,
-            m_pPanel->GetDC(), 0, panelSourceTop, m_pPanel->Width(), panelSourceHeight, RGB(255, 0, 255));
-    }
+    CScene::render(_dc);
+}
+
+void CScene_Lobby::RenderPanelContents(HDC _dc, Vec2 panelPos, int targetTop)
+{
+    const Vec2 resolution = CCore::GetInst()->GetResolution();
+    const LONG panelTop = static_cast<LONG>(panelPos.y);
+    const LONG offsetY = panelTop - targetTop;
 
     auto& session = CCore::GetInst()->GetSession();
 
@@ -445,9 +459,9 @@ void CScene_Lobby::render(HDC _dc)
         };
         RECT addressRect = {
             static_cast<LONG>(resolution.x * 0.1f),
-            static_cast<LONG>(resolution.y * 0.49f),
+            static_cast<LONG>(resolution.y * 0.49f) + offsetY,
             static_cast<LONG>(resolution.x * 0.9f),
-            static_cast<LONG>(resolution.y * 0.61f)
+            static_cast<LONG>(resolution.y * 0.61f) + offsetY
         };
 
         DrawLobbyLogo(_dc, m_pRoomCodeLogo, messageRect);
@@ -469,9 +483,9 @@ void CScene_Lobby::render(HDC _dc)
     constexpr int waitingLogoOpticalOffsetX = 22;
     const RECT statusRect = {
         static_cast<LONG>(resolution.x * 0.1f),
-        static_cast<LONG>(resolution.y * 0.65f),
+        static_cast<LONG>(resolution.y * 0.65f) + offsetY,
         static_cast<LONG>(resolution.x * 0.9f),
-        static_cast<LONG>(resolution.y * 0.73f)
+        static_cast<LONG>(resolution.y * 0.73f) + offsetY
     };
 
     if (session.IsHost())
@@ -515,8 +529,6 @@ void CScene_Lobby::render(HDC _dc)
         DrawLobbyLogo(_dc, m_pWaitDecisionLogo, statusRect, waitingLogoOpticalOffsetX);
     }
     */
-
-    CScene::render(_dc);
 }
 
 void CScene_Lobby::Exit()

@@ -1,6 +1,7 @@
 ﻿#include "pch.h"
 #include "CScene_Ranking.h"
 #include "CCore.h"
+#include "CPanelUI.h"
 #include "CRankMgr.h"
 #include "CMenuItem.h";
 #include "CTexture.h"
@@ -61,7 +62,7 @@ void CScene_Ranking::Enter()
         L"texture\\Sprite_Background_Rankings.png"
     );
 
-    m_pPanel = CResMgr::GetInst()->LoadTexture(
+    auto* panelTexture = CResMgr::GetInst()->LoadTexture(
        L"Ranking Panel",
        L"texture\\Panels\\Sprite_Panel_Rankings.png"
     );
@@ -78,7 +79,13 @@ void CScene_Ranking::Enter()
         },
         (DWORD_PTR)0, (DWORD_PTR)0
     );
-    AddObject(m_pBackButton, GROUP_TYPE::UI);
+    auto* panel = new CPanelUI(*panelTexture);
+    panel->SetPos(Vec2(0.f, 0.f));
+    panel->SetScale(CCore::GetInst()->GetResolution());
+    panel->AddChild(m_pBackButton);
+    panel->SetContentRenderer([this](HDC dc, Vec2 pos) { RenderScores(dc, pos); });
+    panel->PlayEntrance();
+    AddObject(panel, GROUP_TYPE::UI);
 
     m_pTheme = CResMgr::GetInst()->LoadSound(L"Menu Theme", L"sound\\BGM\\BGM_MenuTheme.mp3");
     CSoundMgr::GetInst()->PlayBGM(m_pTheme, true);
@@ -115,75 +122,51 @@ void CScene_Ranking::render(HDC canvas_)
         );
     }
 
-    {
-        const Vec2 resolution = CCore::GetInst()->GetResolution();
-        const Vec2 position = (Vec2(resolution.x / 2.0f, resolution.y / 2.0f));   // 중심 위치
-        const Vec2 scale = (Vec2(resolution.x, resolution.y));    // 출력 크기 (픽셀 단위)
-
-        const int width = m_pPanel->Width();
-        const int height = m_pPanel->Height();
-
-        const int drawWidth = static_cast<int>(scale.x);
-        const int drawHeight = static_cast<int>(scale.y);
-
-        const int drawX = static_cast<int>(position.x - drawWidth / 2.0f);
-        const int drawY = static_cast<int>(position.y - drawHeight / 2.0f);
-
-        // 투명색 지정 (예: RGB(255, 0, 255) - 보라색)
-        COLORREF transparentColor = RGB(255, 0, 255);
-
-        // 패널 그리기
-        TransparentBlt(
-            canvas_,
-            drawX, drawY,
-            drawWidth, drawHeight,              // 출력 크기
-            m_pPanel->GetDC(),
-            0, 0,
-            width, height,                      // 원본 크기
-            transparentColor
-        );
-
-        {
-            SetBkMode(canvas_, TRANSPARENT);
-            SetTextColor(canvas_, RGB(255, 215, 0));
-
-            HFONT hOld = (HFONT)SelectObject(canvas_, m_hScoreFont);
-
-            std::wstring first = ToString(GetRanking(0).Score);
-            TextOut(canvas_, 300, 250, first.c_str(), first.length());
-
-            SetTextColor(canvas_, RGB(192, 192, 192));
-
-            std::wstring second = ToString(GetRanking(1).Score);
-            TextOut(canvas_, 300, 460, second.c_str(), second.length());
-
-            SetTextColor(canvas_, RGB(205, 127, 50));
-
-            std::wstring third = ToString(GetRanking(2).Score);
-            TextOut(canvas_, 300, 700, third.c_str(), third.length());
-
-            SelectObject(canvas_, hOld);
-        }
-        {
-            SetBkMode(canvas_, TRANSPARENT);
-            SetTextColor(canvas_, RGB(0, 0, 0));
-
-            HFONT hOld = (HFONT)SelectObject(canvas_, m_hDateFont);
-
-            std::wstring first = GetRanking(0).DateTime;
-            TextOut(canvas_, 300, 350, first.c_str(), first.length());
-
-            std::wstring second = GetRanking(1).DateTime.c_str();
-            TextOut(canvas_, 300, 560, second.c_str(), second.length());
-
-            std::wstring third = GetRanking(2).DateTime.c_str();
-            TextOut(canvas_, 300, 800, third.c_str(), third.length());
-
-            SelectObject(canvas_, hOld);
-        }
-    }
-
     CScene::render(canvas_);
+}
+
+void CScene_Ranking::RenderScores(HDC canvas_, Vec2 panelPos)
+{
+    const int x = static_cast<int>(panelPos.x) + 300;
+    const int y = static_cast<int>(panelPos.y);
+    {
+        SetBkMode(canvas_, TRANSPARENT);
+        SetTextColor(canvas_, RGB(255, 215, 0));
+
+        HFONT hOld = (HFONT)SelectObject(canvas_, m_hScoreFont);
+
+        std::wstring first = ToString(GetRanking(0).Score);
+        TextOut(canvas_, x, y + 250, first.c_str(), first.length());
+
+        SetTextColor(canvas_, RGB(192, 192, 192));
+
+        std::wstring second = ToString(GetRanking(1).Score);
+        TextOut(canvas_, x, y + 460, second.c_str(), second.length());
+
+        SetTextColor(canvas_, RGB(205, 127, 50));
+
+        std::wstring third = ToString(GetRanking(2).Score);
+        TextOut(canvas_, x, y + 700, third.c_str(), third.length());
+
+        SelectObject(canvas_, hOld);
+    }
+    {
+        SetBkMode(canvas_, TRANSPARENT);
+        SetTextColor(canvas_, RGB(0, 0, 0));
+
+        HFONT hOld = (HFONT)SelectObject(canvas_, m_hDateFont);
+
+        std::wstring first = GetRanking(0).DateTime;
+        TextOut(canvas_, x, y + 350, first.c_str(), first.length());
+
+        std::wstring second = GetRanking(1).DateTime.c_str();
+        TextOut(canvas_, x, y + 560, second.c_str(), second.length());
+
+        std::wstring third = GetRanking(2).DateTime.c_str();
+        TextOut(canvas_, x, y + 800, third.c_str(), third.length());
+
+        SelectObject(canvas_, hOld);
+    }
 }
 
 void CScene_Ranking::Exit()
