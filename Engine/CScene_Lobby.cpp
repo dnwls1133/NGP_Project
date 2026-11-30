@@ -39,8 +39,8 @@ namespace
             + static_cast<int>(std::lround(opticalOffsetX * scale));
         const int drawY = bounds.top + (availableHeight - drawHeight) / 2;
 
-        TransparentBlt(canvas, drawX, drawY, drawWidth, drawHeight,
-            logo->GetDC(), 0, 0, width, height, RGB(255, 0, 255));
+        logo->DrawOutlined(canvas, RECT{drawX, drawY, drawX + drawWidth, drawY + drawHeight},
+            RECT{0, 0, width, height});
     }
 }
 
