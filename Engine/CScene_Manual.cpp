@@ -23,8 +23,8 @@ CScene_Manual::~CScene_Manual()
 void CScene_Manual::Enter()
 {
     m_pBackground = CResMgr::GetInst()->LoadTexture(
-        L"Manuel Background",
-        L"texture\\Sprite_Background_Manual.png"
+        L"Ranking Background",
+        L"texture\\Sprite_Background_Rankings.png"
     );
 
     auto* panelTexture = CResMgr::GetInst()->LoadTexture(
