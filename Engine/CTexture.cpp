@@ -12,8 +12,67 @@ CTexture::CTexture()
 CTexture::~CTexture()
 {
 	
+    if (m_whiteDC)
+    {
+        DeleteDC(m_whiteDC);
+        DeleteObject(m_whiteBitmap);
+    }
+
 	DeleteDC(m_hdc);
 	DeleteObject(m_hBit);
+}
+
+HDC CTexture::GetWhiteDC()
+{
+    if (m_whiteDC)
+        return m_whiteDC;
+
+    const LONG width = m_bitInfo.bmWidth;
+    const LONG height = m_bitInfo.bmHeight;
+    if (width <= 0 || height <= 0)
+        return m_hdc;
+
+    BITMAPINFO info{};
+    info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    info.bmiHeader.biWidth = width;
+    info.bmiHeader.biHeight = -height;
+    info.bmiHeader.biPlanes = 1;
+    info.bmiHeader.biBitCount = 32;
+    info.bmiHeader.biCompression = BI_RGB;
+
+    HDC whiteDC = CreateCompatibleDC(m_hdc);
+    if (!whiteDC)
+        return m_hdc;
+
+    void* bits = nullptr;
+    HBITMAP whiteBitmap = CreateDIBSection(whiteDC, &info, DIB_RGB_COLORS, &bits, nullptr, 0);
+    if (!whiteBitmap)
+    {
+        DeleteDC(whiteDC);
+        return m_hdc;
+    }
+
+    if (!SelectObject(whiteDC, whiteBitmap)
+        || !BitBlt(whiteDC, 0, 0, width, height, m_hdc, 0, 0, SRCCOPY)
+        || !GdiFlush())
+    {
+        DeleteDC(whiteDC);
+        DeleteObject(whiteBitmap);
+        return m_hdc;
+    }
+
+    // The 32-bit DIB stores BGR in the low 24 bits. Preserve the magenta color key.
+    constexpr DWORD rgbMask = 0x00FFFFFF;
+    constexpr DWORD magenta = 0x00FF00FF;
+    constexpr DWORD white = 0x00FFFFFF;
+    auto* pixels = static_cast<DWORD*>(bits);
+    const auto pixelCount = static_cast<std::size_t>(width) * height;
+    for (std::size_t i = 0; i < pixelCount; ++i)
+        pixels[i] = (pixels[i] & rgbMask) == magenta ? magenta : white;
+
+    m_whiteBitmap = whiteBitmap;
+    m_whiteDC = whiteDC;
+    return m_whiteDC;
 }
 
 void CTexture::Load(const wstring& _strFilePath)

@@ -817,6 +817,8 @@ void CScene_Stage01::update()
                             mon->SetConfirmedHP(static_cast<float>(combat.confirmedHp));
                             if (combat.kind == protocol::CombatEventKind::ENTITY_DIED)
                                 mon->BeginDeath();
+                            else if (combat.confirmedHp > 0)
+                                mon->BeginHitFlash();
                         }
 
                         if (combat.kind == protocol::CombatEventKind::ENTITY_DIED)
@@ -1006,7 +1008,6 @@ void CScene_Stage01::Enter()
     {
         CAnimator preload;
         preload.LoadAnimation(L"animation\\Boss1Enemy_Move.anim");
-        preload.LoadAnimation(L"animation\\Boss1Enemy_Hit.anim");
         preload.LoadAnimation(L"animation\\Boss1Enemy_Dead.anim");
     }
 

@@ -127,11 +127,11 @@ void CObject::render(HDC _dc)
 
 }
 
-void CObject::component_render(HDC _dc)
+void CObject::component_render(HDC _dc, bool drawWhite)
 {
 	if (nullptr != m_pAnimator)
 	{
-		m_pAnimator->render(_dc);
+		m_pAnimator->render(_dc, drawWhite);
 	}
 	if (nullptr != m_pCollider)
 	{
