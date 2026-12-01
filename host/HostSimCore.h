@@ -364,8 +364,10 @@ namespace host
         {
         }
 
-        void ResetSession(std::uint32_t newSessionId)
+        bool ResetSession(std::uint32_t newSessionId)
         {
+            if (newSessionId == 0 || newSessionId == m_sessionId)
+                return false; // 같은 세션 재시작 및 0번 세션 금지
             m_sessionId = newSessionId;
             m_hostTick = 0;
             m_nextObjectId = 1;
@@ -391,6 +393,7 @@ namespace host
             m_pendingSpawns.clear();
             m_pendingDespawns.clear();
             m_acceptedInputLog.clear();
+            return true;
         }
 
         // 생성 요청: 틱 도중 컨테이너를 재할당하지 않고 대기열에 넣은 뒤, 틱 종료 경계에서 반영
@@ -1001,6 +1004,16 @@ namespace host
         const std::vector<AcceptedInputRecord>& GetAcceptedInputLog() const noexcept
         {
             return m_acceptedInputLog;
+        }
+
+        std::uint32_t GetSessionId() const noexcept { return m_sessionId; }
+
+        // 12/01: 현재 세션 ID·회차(roundId==1)와 일치하는 메시지만 수락 (이전 세션 이벤트/상태 거부)
+        bool AcceptSessionMessage(const protocol::Message& msg) const noexcept
+        {
+            return m_sessionId != 0
+                && msg.header.sessionId == m_sessionId
+                && msg.header.roundId == 1;
         }
 
         // 아직 반영되지 않은 생성 대기열을 즉시 틱 시작 전 초기 배치용으로 플러시할 때 사용

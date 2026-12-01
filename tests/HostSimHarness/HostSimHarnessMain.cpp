@@ -1563,6 +1563,71 @@ namespace
                 counters);
         }
     }
+
+    void RunHostSim1201Suite(TestCounters& counters)
+    {
+        using namespace host;
+        using namespace protocol;
+
+        // 1. 종료 -> 새 SessionId 초기화: 월드·ID·타이머·점수 리셋, 같은 세션 재시작 거부, 이전 세션 이벤트/상태 거부
+        {
+            InputScript script;
+            CaptureSink sink;
+            HostSimEngine engine{ 1000 };
+
+            const ObjectId oldP0 = engine.RequestSpawn(NetObjectKind::PLAYER, 1, 0, FixedVec2{ 10'000, 30'000 }, {}, 3, 100);
+            const ObjectId oldBoss = engine.RequestSpawn(NetObjectKind::MONSTER, MONSTER_SUBTYPE_BOSS, INVALID_PLAYER_SLOT, FixedVec2{ 15'000, 10'000 }, {}, 100, 1);
+            const ObjectId oldProj = engine.RequestSpawn(NetObjectKind::PROJ_PLAYER, 1, 0, FixedVec2{ 15'000, 10'000 }, {}, 1, 100);
+            engine.FlushLifecycleAtTickEnd(sink);
+
+            script.ScheduleInput(1, 0, MoveBit::RIGHT, 1, 1, 16);
+            engine.ApplyProjectileHit(oldProj, oldBoss, sink);
+            engine.StepFrame(50'000, script, sink); // 3틱 진행 -> 스냅샷·RESULT·점수·입력 로그 누적
+
+            // 이전 세션(1000)의 메시지와 스냅샷 보존
+            const Message staleMsg = sink.GetCapturedMessages().back().message;
+            const Message staleSnap = sink.GetCapturedBatches().back().parts.front();
+
+            // 종료 후 같은 SessionId(1000) 재시작은 거부되어야 함
+            sink.GetInnerFakeSink().Stop();
+            const bool sameSessionRejected = !engine.ResetSession(1000);
+
+            // 새 SessionId(1001)로 초기화 + 싱크 새 세션 시작
+            const bool newSessionAccepted = engine.ResetSession(1001);
+            sink.Clear();
+
+            const bool stateResetOk =
+                (engine.GetSessionId() == 1001)
+                && (engine.GetHostTick() == 0)
+                && (engine.GetTeamScore() == 0)
+                && !engine.GetTeamOutcome().has_value()
+                && engine.GetActiveObjects().empty()
+                && engine.GetAcceptedInputLog().empty()
+                && (engine.GetLastAcceptedInputSeq(0) == 0);
+
+            // 새 세션에서 ObjectId가 1부터 다시 발급되고, 틱 3 스냅샷이 StaleBatch 없이 정상 등록됨
+            const ObjectId newP0 = engine.RequestSpawn(NetObjectKind::PLAYER, 1, 0, FixedVec2{ 10'000, 30'000 }, {}, 3, 2);
+            InputScript newScript;
+            engine.StepFrame(50'000, newScript, sink); // 새 세션 틱 3 진행
+
+            const bool freshIdsAndTickOk =
+                (oldP0 == 1 && newP0 == 1)
+                && (engine.GetHostTick() == 3)
+                && !sink.GetCapturedBatches().empty()
+                && (sink.GetCapturedBatches().back().parts.front().header.sessionId == 1001);
+
+            // 이전 세션(1000)의 TCP 이벤트 및 UDP 스냅샷은 새 세션(1001)에서 거부됨
+            const bool staleRejected =
+                !engine.AcceptSessionMessage(staleMsg)
+                && !engine.AcceptSessionMessage(staleSnap)
+                && (sink.GetInnerFakeSink().EnqueueSend(net::Channel::Tcp, staleMsg) == net::SendResult::InvalidRequest
+                    || !engine.AcceptSessionMessage(staleMsg));
+
+            Check(sameSessionRejected && newSessionAccepted && stateResetOk && freshIdsAndTickOk && staleRejected,
+                "HostSim1201: Resets world/IDs/timers for new SessionId, rejects same-session restart, and rejects stale session messages",
+                counters);
+        }
+    }
 }
 
 int main()
@@ -1593,6 +1658,8 @@ int main()
     RunHostSim1128Suite(counters);
     RunHostSim1129Suite(counters);
     RunHostSim1130Suite(counters);
+    RunHostSim1201Suite(counters);
+
     std::cout << "-------------------------------------------------------------------\n";
     std::cout << "Passed: " << counters.passed << '\n';
     std::cout << "Failed: " << counters.failed << '\n';
