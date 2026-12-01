@@ -26,6 +26,12 @@ CTexture::~CTexture()
         DeleteObject(m_whiteBitmap);
     }
 
+    if (m_blueTintDC)
+    {
+        DeleteDC(m_blueTintDC);
+        DeleteObject(m_blueTintBitmap);
+    }
+
 	DeleteDC(m_hdc);
 	DeleteObject(m_hBit);
 }
@@ -33,11 +39,20 @@ CTexture::~CTexture()
 HDC CTexture::GetWhiteDC()
 {
     if (!m_whiteDC)
-        m_whiteDC = CreateSolidColorDC(0x00FFFFFF, m_whiteBitmap);
+        m_whiteDC = CreateTintedDC(0x00FFFFFF, 255, m_whiteBitmap);
     return m_whiteDC ? m_whiteDC : m_hdc;
 }
 
-HDC CTexture::CreateSolidColorDC(DWORD pixelColor, HBITMAP& outBitmap)
+HDC CTexture::GetBlueTintDC()
+{
+    constexpr DWORD blueTint = 0x002078FF;
+    constexpr BYTE tintOpacity = 140;
+    if (!m_blueTintDC)
+        m_blueTintDC = CreateTintedDC(blueTint, tintOpacity, m_blueTintBitmap);
+    return m_blueTintDC ? m_blueTintDC : m_hdc;
+}
+
+HDC CTexture::CreateTintedDC(DWORD tintRgb, BYTE opacity, HBITMAP& outBitmap)
 {
     const LONG width = m_bitInfo.bmWidth;
     const LONG height = m_bitInfo.bmHeight;
@@ -76,8 +91,25 @@ HDC CTexture::CreateSolidColorDC(DWORD pixelColor, HBITMAP& outBitmap)
     // The 32-bit DIB stores BGR in the low 24 bits. Preserve the magenta color key.
     auto* pixels = static_cast<DWORD*>(bits);
     const auto pixelCount = static_cast<std::size_t>(width) * height;
+    const auto blendChannel = [tintRgb, opacity](DWORD rgb, unsigned shift)
+    {
+        const DWORD original = (rgb >> shift) & 0xFF;
+        const DWORD tint = (tintRgb >> shift) & 0xFF;
+        return ((original * (255 - opacity) + tint * opacity + 127) / 255) << shift;
+    };
+
     for (std::size_t i = 0; i < pixelCount; ++i)
-        pixels[i] = (pixels[i] & DibRgbMask) == DibColorKey ? DibColorKey : pixelColor;
+    {
+        const DWORD rgb = pixels[i] & DibRgbMask;
+        if (rgb == DibColorKey)
+        {
+            pixels[i] = DibColorKey;
+            continue;
+        }
+
+        pixels[i] = opacity == 255 ? tintRgb
+            : blendChannel(rgb, 16) | blendChannel(rgb, 8) | blendChannel(rgb, 0);
+    }
 
     outBitmap = colorBitmap;
     return colorDC;

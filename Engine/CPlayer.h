@@ -33,7 +33,7 @@ public:
     void Simulate(std::uint8_t moveBits, std::uint8_t fireHeld, float dt);
     void SetRespawnInvincible(bool invincible);
 
-    void SetPlayerId(PlayerId id) { m_PlayerId = id; }
+    void SetPlayerId(PlayerId id);
     PlayerId GetPlayerId() { return m_PlayerId; }
     protocol::ObjectStateRecord ExportStateRecord(protocol::ObjectId objectId) const;
     protocol::SpawnPayload ExportSpawnPayload(protocol::EventId eventId) const override;

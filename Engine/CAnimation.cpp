@@ -71,9 +71,14 @@ void CAnimation::render(HDC dc, bool drawWhite)
             RECT{sourceX, sourceY, sourceX + width, sourceY + height});
     }
 
+    HDC spriteDC = m_pTex->GetDC();
+    if (drawWhite)
+        spriteDC = m_pTex->GetWhiteDC();
+    else if (m_pAnimator->IsBlueTintEnabled())
+        spriteDC = m_pTex->GetBlueTintDC();
+
     TransparentBlt(dc, dest.x, dest.y, width, height,
-        drawWhite ? m_pTex->GetWhiteDC() : m_pTex->GetDC(),
-        sourceX, sourceY, width, height, RGB(255, 0, 255));
+        spriteDC, sourceX, sourceY, width, height, RGB(255, 0, 255));
 }
 
 void CAnimation::Create(CTexture* _pTex, Vec2 _vLT, Vec2 _vSliceSize, Vec2 _vStep, float _fDuration, UINT _iFrameCount)

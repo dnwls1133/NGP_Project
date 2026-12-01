@@ -11,6 +11,8 @@ private:
     HBITMAP     m_hBit;
     HDC         m_whiteDC = nullptr;
     HBITMAP     m_whiteBitmap = nullptr;
+    HDC         m_blueTintDC = nullptr;
+    HBITMAP     m_blueTintBitmap = nullptr;
     struct OutlineFrame
     {
         HDC dc = nullptr;
@@ -26,7 +28,7 @@ private:
   
     BITMAP      m_bitInfo;
 
-    HDC CreateSolidColorDC(DWORD pixelColor, HBITMAP& outBitmap);
+    HDC CreateTintedDC(DWORD tintRgb, BYTE opacity, HBITMAP& outBitmap);
     bool CreateOutlineFrame(OutlineFrame& frame, int width, int height, const RECT& source);
 public:
     void Load(const wstring& _strFilePath);
@@ -37,6 +39,7 @@ public:
 
     HDC GetDC() { return m_hdc; }
     HDC GetWhiteDC();
+    HDC GetBlueTintDC();
     void DrawOutline(HDC canvas, const RECT& destination, const RECT& source);
     void DrawOutlined(HDC canvas, const RECT& destination, const RECT& source);
     HBITMAP GetBitmap() { return m_hBit; }
