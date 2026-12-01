@@ -255,6 +255,13 @@ void CPlayer::Simulate(std::uint8_t moveBits, std::uint8_t fireHeld, float dt)
     }
 }
 
+void CPlayer::SetPlayerId(PlayerId id)
+{
+    m_PlayerId = id;
+    if (auto* animator = GetAnimator())
+        animator->SetBlueTintEnabled(id == 1);
+}
+
 void CPlayer::SetRespawnInvincible(bool invincible)
 {
     if (m_bHit == invincible)

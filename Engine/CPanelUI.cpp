@@ -76,10 +76,11 @@ void CPanelUI::render(HDC dc)
 
     const Vec2 pos = GetFinalPos();
     const Vec2 size = GetScale();
-    TransparentBlt(dc, static_cast<int>(pos.x), static_cast<int>(pos.y),
-        static_cast<int>(size.x), static_cast<int>(size.y),
-        m_texture->GetDC(), m_source.left, m_source.top, m_source.right - m_source.left,
-        m_source.bottom - m_source.top, RGB(255, 0, 255));
+    const auto x = static_cast<LONG>(pos.x);
+    const auto y = static_cast<LONG>(pos.y);
+    const auto width = static_cast<LONG>(size.x);
+    const auto height = static_cast<LONG>(size.y);
+    m_texture->DrawOutlined(dc, RECT{x, y, x + width, y + height}, m_source);
 
     if (m_renderContents)
     {

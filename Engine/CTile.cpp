@@ -39,15 +39,15 @@ void CTile::render(HDC _dc)
 
 	Vec2 vRenderPos = CCamera::GetInst()->GetRenderPos(GetPos());
 	Vec2 vScale = GetScale();
-	BitBlt(_dc
-		, (int)vRenderPos.x
-		, (int)vRenderPos.y
-		, (int)vScale.x
-		, (int)vScale.y
-		, m_pTileTex->GetDC()
-		, iCurCol * TILE_SIZE
-		, iCurRow * TILE_SIZE
-		, SRCCOPY);
+	const auto x = static_cast<LONG>(vRenderPos.x);
+	const auto y = static_cast<LONG>(vRenderPos.y);
+	const auto width = static_cast<LONG>(vScale.x);
+	const auto height = static_cast<LONG>(vScale.y);
+	const auto sourceX = static_cast<LONG>(iCurCol * TILE_SIZE);
+	const auto sourceY = static_cast<LONG>(iCurRow * TILE_SIZE);
+	m_pTileTex->DrawOutline(_dc, RECT{x, y, x + width, y + height},
+		RECT{sourceX, sourceY, sourceX + width, sourceY + height});
+	BitBlt(_dc, x, y, width, height, m_pTileTex->GetDC(), sourceX, sourceY, SRCCOPY);
 }
 
 void CTile::update()

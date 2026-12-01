@@ -52,18 +52,8 @@ void CTitleLogo::render(HDC canvas_)
 
     const int drawX = GetImageLeft(position.x);
     const int drawY = static_cast<int>(position.y - (scale.y - height) / 2.0f);
-
-    // 투명하게 처리할 색상 (예: RGB(255, 0, 255) → 마젠타)
-    COLORREF transparentColor = RGB(255, 0, 255);
-
-    // TransparentBlt 사용
-    TransparentBlt(
-        canvas_,             // 대상 DC
-        drawX, drawY,        // 출력 위치 (좌상단)
-        scale.x, scale.y,    // 출력 크기 (확대/축소 적용)
-        m_pTexture->GetDC(), // 원본 DC
-        0, 0,                // 원본 좌상단
-        width, height,       // 원본 크기
-        transparentColor     // 투명 색상
-    );
+    const int drawWidth = static_cast<int>(scale.x);
+    const int drawHeight = static_cast<int>(scale.y);
+    m_pTexture->DrawOutlined(canvas_, RECT{drawX, drawY, drawX + drawWidth, drawY + drawHeight},
+        RECT{0, 0, width, height});
 }

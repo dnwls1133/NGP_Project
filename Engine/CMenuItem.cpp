@@ -121,20 +121,8 @@ void CMenuItem::render(HDC canvas_)
     const int drawY = static_cast<int>(position.y);
     const int drawWidth = static_cast<int>(size.x);
     const int drawHeight = static_cast<int>(size.y);
-
-    // 투명하게 처리할 색상 (예: RGB(255, 0, 255) → 마젠타)
-    COLORREF transparentColor = RGB(255, 0, 255);
-
-    // TransparentBlt 사용
-    TransparentBlt(
-        canvas_,             // 대상 DC
-        drawX, drawY,        // 출력 위치 (좌상단)
-        drawWidth, drawHeight, // 출력 크기 (확대/축소 적용)
-        m_pTexture->GetDC(), // 원본 DC
-        0, 0,                // 원본 좌상단
-        width, height,       // 원본 크기
-        transparentColor     // 투명 색상
-    );
+    m_pTexture->DrawOutlined(canvas_, RECT{drawX, drawY, drawX + drawWidth, drawY + drawHeight},
+        RECT{0, 0, width, height});
 
     if (!m_bHoverFlag)
         return;
@@ -160,7 +148,7 @@ void CMenuItem::render(HDC canvas_)
 
     for (const int cursorX : {leftCursorX, rightCursorX})
     {
-        TransparentBlt(canvas_, cursorX, cursorY, cursorWidth, cursorHeight,
-            cursor->GetDC(), 0, 0, sourceWidth, sourceHeight, transparentColor);
+        cursor->DrawOutlined(canvas_, RECT{cursorX, cursorY, cursorX + cursorWidth, cursorY + cursorHeight},
+            RECT{0, 0, sourceWidth, sourceHeight});
     }
 }

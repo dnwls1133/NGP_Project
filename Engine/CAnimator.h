@@ -13,8 +13,14 @@ private:
 	CAnimation*					m_pCurAnim;		// 현재 재생중인 Animation
 	CObject*					m_pOwner;		// Animator 소유 오브젝트
 	bool						m_bRepeat;		// 반복재생 여부
+    bool m_outlineEnabled = true;
+    bool m_blueTintEnabled = false;
 public:
 	CObject* GetObj() { return m_pOwner; }
+    void SetOutlineEnabled(bool enabled) { m_outlineEnabled = enabled; }
+    bool IsOutlineEnabled() const { return m_outlineEnabled; }
+    void SetBlueTintEnabled(bool enabled) { m_blueTintEnabled = enabled; }
+    bool IsBlueTintEnabled() const { return m_blueTintEnabled; }
 
 public:
 	void CreateAnimation(const wstring& _strName, CTexture* _pTex, Vec2 _vLT,
