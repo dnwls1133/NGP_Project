@@ -23,7 +23,7 @@ CBackground::CBackground()
     
 
       // Animation 저장해보기
-    GetAnimator()->FindAnimation(L"Stage1_Background")->Save(L"animation\\Stage1_Background.anim");
+    //GetAnimator()->FindAnimation(L"Stage1_Background")->Save(L"animation\\Stage1_Background.anim");
 
     GetAnimator()->Play(L"Stage1_Background", true);
 }

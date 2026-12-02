@@ -34,11 +34,18 @@ int APIENTRY wWinMain(_In_ HINSTANCE hInstance,
     //_crtBreakAlloc();
 
 #ifdef _DEBUG
-    AllocConsole();
+    //AllocConsole();
 
     FILE* pFile{ nullptr };
-    freopen_s(&pFile, "CONOUT$", "w", stdout);
-    freopen_s(&pFile, "CONOUT$", "w", stderr);
+    /*freopen_s(&pFile, "CONOUT$", "w", stdout);
+    freopen_s(&pFile, "CONOUT$", "w", stderr);*/
+
+    const auto processId = GetCurrentProcessId();
+    const auto logName = std::format("boss-test-{}.log", processId);
+    const auto errorLogName = std::format("boss-test-{}-errors.log", processId);
+
+    freopen_s(&pFile, logName.c_str(), "w", stdout);
+    freopen_s(&pFile, errorLogName.c_str(), "w", stderr);
 #endif
 
     UNREFERENCED_PARAMETER(hPrevInstance);

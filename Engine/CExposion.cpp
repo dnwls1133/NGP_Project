@@ -17,7 +17,7 @@ CExposion::CExposion()
     CTexture* m_pTex = CResMgr::GetInst()->LoadTexture(L"Eenemy_explosion", L"texture\\Enemies\\Boss_explosion.png");
     CreaeteAnimator();
     GetAnimator()->CreateAnimation(L"Eenemy_explosion", m_pTex, Vec2(0.f, 0.f), Vec2(128.f, 128.f), Vec2(128.f, 0.f), 0.1f, 17);
-    GetAnimator()->FindAnimation(L"Eenemy_explosion")->Save(L"Eenemy_explosion.anim");
+    //GetAnimator()->FindAnimation(L"Eenemy_explosion")->Save(L"Eenemy_explosion.anim");
 
     GetAnimator()->Play(L"Eenemy_explosion", true);
 }
