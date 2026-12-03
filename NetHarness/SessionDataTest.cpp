@@ -19,6 +19,8 @@
 #include <vector>
 #include <array>
 #include <span>
+#include <numeric>
+#include <random>
 
 namespace session_data_test
 {
@@ -34,6 +36,13 @@ namespace session_data_test
 
     constexpr std::uint32_t REPLAY_SESSION_ID = 1000;
     constexpr std::size_t REPLAY_FRAME_COUNT = 4;
+
+    constexpr int REPLAY_SEND_INTERVAL_MS = 50;
+    constexpr int REPLAY_DELAY_MS = 100;
+    constexpr std::size_t REPLAY_DROP_COUNT = SNAPSHOT_COUNT * 5 / 100;
+    constexpr std::uint32_t REPLAY_SEED = 20261202;
+
+    using ReplayDropMask = std::array<bool, SNAPSHOT_COUNT>;
 
     struct Record
     {
@@ -630,6 +639,108 @@ namespace session_data_test
         return true;
     }
 
+    static ReplayDropMask MakeReplayDropMask(std::uint32_t seed)
+    {
+        std::array<std::size_t, SNAPSHOT_COUNT> indices{};
+        std::iota(indices.begin(), indices.end(), std::size_t{ 0 });
+
+        std::mt19937 random(seed);
+        std::shuffle(indices.begin(), indices.end(), random);
+
+        ReplayDropMask dropped{};
+        for (std::size_t i = 0; i < REPLAY_DROP_COUNT; ++i)
+            dropped[indices[i]] = true;
+
+        return dropped;
+    }
+
+    static bool CheckTimedSnapshotReplay(const ReplayDropMask& dropped, std::size_t expectedDelivered)
+    {
+        std::array<std::vector<std::uint8_t>, SNAPSHOT_COUNT> frames{};
+        std::vector<std::uint32_t> expectedTicks;
+        std::uint32_t expectedLastNumber = 0;
+
+        for (std::size_t index = 0; index < frames.size(); ++index)
+        {
+            const auto number = static_cast<std::uint32_t>(index + 1);
+            const auto batch = MakeSnapshot(REPLAY_SESSION_ID, number);
+
+            if (protocol::CPacketCodec::Encode(batch.parts.front(), frames[index]) != protocol::CodecError::NONE)
+            {
+                std::cerr << "[FAIL] Snapshot encoding failed, number=" << number << '\n';
+                return false;
+            }
+
+            if (!dropped[index])
+            {
+                expectedTicks.push_back(batch.parts.front().header.hostTick);
+                expectedLastNumber = number;
+            }
+        }
+
+        if (expectedTicks.size() != expectedDelivered || expectedTicks.empty())
+            return false;
+
+        std::map<protocol::ObjectId, ReplayAppliedState> applied;
+        std::size_t nextIndex = 0;
+        std::size_t delivered = 0;
+        int firstDeliveryMs = -1;
+
+        for (int nowMs = 0; nextIndex < frames.size(); ++nowMs)
+        {
+            const int sendMs = static_cast<int>(nextIndex) * REPLAY_SEND_INTERVAL_MS;
+            if (nowMs < sendMs + REPLAY_DELAY_MS)
+                continue;
+
+            const auto index = nextIndex++;
+            if (dropped[index])
+                continue;
+
+            protocol::Message message{};
+            std::uint32_t number = 0;
+            if (protocol::CPacketCodec::Decode(frames[index], message)
+                != protocol::CodecError::NONE ||
+                !ValidateSnapshot(message, REPLAY_SESSION_ID, number) ||
+                number != index + 1)
+            {
+                std::cerr << "[FAIL] Replay snapshot validation failed, index=" << index << '\n';
+                return false;
+            }
+
+            if (delivered == 0)
+                firstDeliveryMs = nowMs;
+
+            ++delivered;
+            ApplyReplaySnapshot(std::get<protocol::StateSnapshotPayload>(message.payload), applied);
+        }
+
+        const auto firstDelivered = std::find(dropped.begin(), dropped.end(), false);
+        const int expectedFirstMs = static_cast<int>(firstDelivered - dropped.begin()) * REPLAY_SEND_INTERVAL_MS + REPLAY_DELAY_MS;
+
+        if (delivered != expectedDelivered || firstDeliveryMs != expectedFirstMs)
+            return false;
+
+        const auto finalBatch = MakeSnapshot(REPLAY_SESSION_ID, expectedLastNumber);
+        const auto& finalSnapshot = std::get<protocol::StateSnapshotPayload>(finalBatch.parts.front().payload);
+
+        for (const auto& object : finalSnapshot.objects)
+        {
+            const auto found = applied.find(object.objectId);
+            if (found == applied.end() ||
+                found->second.ticks != expectedTicks ||
+                found->second.object != object)
+            {
+                std::cerr << "[FAIL] Applied ticks or final object state mismatch, objectId=" << object.objectId << '\n';
+                return false;
+            }
+        }
+
+        std::cout << "  firstDelivery=" << firstDeliveryMs << "ms"
+            << ", delivered=" << delivered
+            << ", finalTick=" << expectedTicks.back() << '\n';
+        return true;
+    }
+
     bool RunSnapshotReplayTest()
     {
         std::array<std::vector<std::uint8_t>, REPLAY_FRAME_COUNT> frames{};
@@ -676,9 +787,41 @@ namespace session_data_test
                 ++passed;
         }
 
+        std::cout << "[TEST] UDP 100ms delay\n";
+        ++total;
+        const bool delayPassed = CheckTimedSnapshotReplay(ReplayDropMask{}, SNAPSHOT_COUNT);
+        if (delayPassed)
+            ++passed;
+
+        std::cout << (delayPassed ? "[PASS]" : "[FAIL]") << " UDP 100ms delay\n";
+
+        std::cout << "[TEST] UDP 100ms delay + 5% packet loss, seed=" << REPLAY_SEED << '\n';
+        const auto firstDrops = MakeReplayDropMask(REPLAY_SEED);
+        const auto secondDrops = MakeReplayDropMask(REPLAY_SEED);
+
+        std::cout << "  Dropped ticks:";
+        for (std::size_t index = 0; index < firstDrops.size(); ++index)
+        {
+            if (firstDrops[index])
+                std::cout << ' ' << START_TICK + (index + 1) * 3;
+        }
+        std::cout << '\n';
+
+        ++total;
+
+        constexpr auto expectedDelivered = SNAPSHOT_COUNT - REPLAY_DROP_COUNT;
+        const bool firstReplayPassed = CheckTimedSnapshotReplay(firstDrops, expectedDelivered);
+        const bool secondReplayPassed = CheckTimedSnapshotReplay(secondDrops, expectedDelivered);
+        const bool lossPassed = firstDrops == secondDrops && firstReplayPassed && secondReplayPassed;
+
+        if (lossPassed)
+            ++passed;
+
+        std::cout << (lossPassed ? "[PASS]" : "[FAIL]") << " UDP 5% packet loss reproduced with a fixed seed\n";
+
         std::cout << "[SUMMARY] total=" << total << " passed=" << passed << " failed=" << total - passed << '\n';
 
-        const bool success = total == 26 && passed == total;
+        const bool success = total == 28 && passed == total;
         std::cout << (success ? "[SUITE] PASS\n" : "[SUITE] FAIL\n");
         return success;
     }

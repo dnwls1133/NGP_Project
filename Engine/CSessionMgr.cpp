@@ -13,7 +13,7 @@
 
 #pragma comment(lib, "Bcrypt.lib")
 
-// #define LOG_EVENT
+#define LOG_EVENT
 
 namespace network
 {
@@ -64,8 +64,8 @@ namespace network
 
         switch (header.type)
         {
-        case protocol::MessageType::SPAWN:        typeText = "SPAWN"; break;
-        case protocol::MessageType::DESPAWN:      typeText = "DESPAWN"; break;
+        case protocol::MessageType::SPAWN:   typeText = "SPAWN"; break;
+        case protocol::MessageType::DESPAWN: typeText = "DESPAWN"; break;
         case protocol::MessageType::COMBAT_EVENT: typeText = "COMBAT_EVENT"; break;
         case protocol::MessageType::RESULT:       typeText = "RESULT"; break;
         default:                                 return;
@@ -75,6 +75,26 @@ namespace network
 
         switch (header.type)
         {
+        case protocol::MessageType::SPAWN:
+        {
+            if (const auto* spawn = std::get_if<protocol::SpawnPayload>(&message.payload))
+            {
+                std::cout << " kind=" << static_cast<unsigned int>(spawn->kind)
+                    << " subType=" << static_cast<unsigned int>(spawn->subType)
+                    << " objectId=" << spawn->objectId;
+            }
+            break;
+        }
+
+        case protocol::MessageType::DESPAWN:
+        {
+            if (const auto* despawn = std::get_if<protocol::DespawnPayload>(&message.payload))
+            {
+                std::cout << " objectId=" << despawn->objectId;
+            }
+            break;
+        }
+
         case protocol::MessageType::COMBAT_EVENT: {
             const auto* combat = std::get_if<protocol::CombatEventPayload>(&message.payload);
             if (!combat)
