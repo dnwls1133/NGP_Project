@@ -1,4 +1,5 @@
-﻿#include <cstdint>
+﻿#include <chrono>
+#include <cstdint>
 #include <iostream>
 #include <string_view>
 
@@ -1628,6 +1629,219 @@ namespace
                 counters);
         }
     }
+
+    void RunHostSim1202Suite(TestCounters& counters)
+    {
+        using namespace host;
+        using namespace protocol;
+        using Clock = std::chrono::steady_clock;
+
+        // 1. 최대 탄막(활성 203개: P0/P1 + 보스 + 몬스터 20 + 적 탄환 180) 60틱(1초) 비용·직렬화 크기·잔여 틱 측정
+        {
+            InputScript script;
+            CaptureSink sink;
+            HostSimEngine engine{ 1000 };
+
+            engine.RequestSpawn(NetObjectKind::PLAYER, 1, 0, FixedVec2{ 10'000, 50'000 }, {}, 3, 2);
+            engine.RequestSpawn(NetObjectKind::PLAYER, 1, 1, FixedVec2{ 20'000, 50'000 }, {}, 3, 2);
+            engine.RequestSpawn(NetObjectKind::MONSTER, MONSTER_SUBTYPE_BOSS, INVALID_PLAYER_SLOT, FixedVec2{ 27'000, 15'000 }, {}, 8000, 1);
+            for (int i = 0; i < 20; ++i)
+                engine.RequestSpawn(NetObjectKind::MONSTER, 1, INVALID_PLAYER_SLOT, FixedVec2{ 5'000 + i * 1'000, 10'000 }, {}, 50, 1);
+            for (int i = 0; i < 180; ++i)
+                engine.RequestSpawn(NetObjectKind::PROJ_MONSTER, 1, INVALID_PLAYER_SLOT, FixedVec2{ 5'000 + (i % 20) * 1'000, 15'000 }, FixedVec2{ 0, 30'000 }, 1, 1, 1);
+            engine.FlushLifecycleAtTickEnd(sink);
+
+            const std::size_t activeCount = engine.GetActiveObjects().size();
+
+            const auto simStart = Clock::now();
+            for (int tick = 0; tick < 60; ++tick)
+                engine.StepFrame(16'667, script, sink, 0.016f);
+            const auto simUs = std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - simStart).count();
+
+            // 마지막 20Hz 배치(6조각) 실제 CPacketCodec::Encode 비용·크기 측정
+            std::size_t partCount = 0;
+            std::size_t encodedBytesTotal = 0;
+            std::size_t maxPartBytes = 0;
+            std::int64_t encodeUs = 0;
+
+            if (!sink.GetCapturedBatches().empty())
+            {
+                const auto& lastBatch = sink.GetCapturedBatches().back();
+                partCount = lastBatch.parts.size();
+                std::vector<std::uint8_t> buf;
+                const auto encStart = Clock::now();
+                for (const auto& part : lastBatch.parts)
+                {
+                    if (CPacketCodec::Encode(part, buf) == CodecError::NONE)
+                    {
+                        encodedBytesTotal += buf.size();
+                        maxPartBytes = (std::max)(maxPartBytes, buf.size());
+                    }
+                }
+                encodeUs = std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - encStart).count();
+            }
+
+            std::cout << "[12/02 BENCH] active=" << activeCount
+                << ", sim60TicksUs=" << simUs
+                << ", encodeBatchUs=" << encodeUs
+                << ", parts=" << partCount
+                << ", totalBytes=" << encodedBytesTotal
+                << ", maxPartBytes=" << maxPartBytes
+                << ", clampedFrames=" << engine.GetClampedFrameCount()
+                << ", residualUs=" << engine.GetResidualUs() << '\n';
+
+            Check(activeCount == 203
+                && partCount == 6
+                && maxPartBytes > 0 && maxPartBytes <= MAX_UDP_BYTES
+                && engine.GetClampedFrameCount() == 0
+                && engine.GetResidualUs() < 16'667,
+                "HostSim1202: Measures max-danmaku 60-tick sim/extract/encode cost with <=1200B parts and zero clamped overload",
+                counters);
+        }
+    }
+
+    void RunHostSim1203Suite(TestCounters& counters)
+    {
+        using namespace host;
+        using namespace protocol;
+
+        // 1. 미전송 다중 조각 배치 교체(A->B) 및 전송 중 배치(B) 불변(C 대기), 중요 TCP 이벤트(E1, E2) 손실 없음 확인
+        {
+            auto makeBatch = [](std::uint32_t tick, std::size_t count) {
+                std::vector<ObjectStateRecord> recs;
+                recs.reserve(count);
+                for (std::size_t i = 0; i < count; ++i)
+                {
+                    ObjectStateRecord r{};
+                    r.objectId = static_cast<ObjectId>(i + 1);
+                    r.kind = NetObjectKind::MONSTER;
+                    r.subType = 1;
+                    r.alive = 1;
+                    r.pos.x = static_cast<std::int32_t>(tick * 100);
+                    r.hp = 100;
+                    r.maxHp = 100;
+                    recs.push_back(r);
+                }
+                std::uint32_t seq = tick;
+                net::SnapshotBatch batch{};
+                CHostWorldSync::BuildSnapshotBatch(1000, tick, seq, recs, batch);
+                return batch;
+                };
+
+            auto makeTcpMsg = [](MessageType type, std::uint32_t eventId) {
+                Message m{};
+                m.header.magic = MAGIC;
+                m.header.version = VERSION;
+                m.header.type = type;
+                m.header.totalBytes = (type == MessageType::DESPAWN) ? 44U : 60U;
+                m.header.sessionId = 1000;
+                m.header.roundId = 1;
+                m.header.sequence = eventId;
+                if (type == MessageType::DESPAWN)
+                    m.payload = DespawnPayload{ eventId, 10, DespawnReason::DESTROYED, 0, 0 };
+                else
+                    m.payload = CombatEventPayload{ eventId, CombatEventKind::ENTITY_DIED, 0, 0, 0, 1, 10, 0, 250, 250 };
+                return m;
+                };
+
+            net::FakeSendSink sink;
+            const Message e1 = makeTcpMsg(MessageType::COMBAT_EVENT, 1);
+            const Message e2 = makeTcpMsg(MessageType::DESPAWN, 2);
+            const net::SnapshotBatch batchA = makeBatch(3, 40); // 2조각
+            const net::SnapshotBatch batchB = makeBatch(6, 40); // 2조각
+            const net::SnapshotBatch batchC = makeBatch(9, 40); // 2조각
+
+            const auto qE1 = sink.EnqueueSend(net::Channel::Tcp, e1);
+            const auto qA = sink.EnqueueSnapshotBatch(batchA);
+            const auto qB = sink.EnqueueSnapshotBatch(batchB); // A 전체를 B로 교체
+            const auto qE2 = sink.EnqueueSend(net::Channel::Tcp, e2);
+
+            // 전송 시작 경계: B를 인출(in-flight) -> 이후 C 등록 시 B는 불변, C만 대기에 등록
+            const auto takenB = sink.TakePendingBatchForSend();
+            const auto qC = sink.EnqueueSnapshotBatch(batchC);
+            const auto inFlight = sink.PeekInFlightBatch();
+            const auto pending = sink.PeekPendingBatch();
+            const auto tcpQueue = sink.PeekSendQueue();
+
+            const bool bCleanNoMix = takenB.has_value()
+                && takenB->parts.size() == 2
+                && takenB->parts[0].header.hostTick == 6
+                && takenB->parts[1].header.hostTick == 6;
+            const bool inFlightUntouched = inFlight.has_value()
+                && inFlight->parts[0].header.hostTick == 6;
+            const bool pendingIsC = pending.has_value()
+                && pending->parts.size() == 2
+                && pending->parts[0].header.hostTick == 9;
+            const bool tcpPreserved = (tcpQueue.size() == 2)
+                && (tcpQueue[0].message == e1)
+                && (tcpQueue[1].message == e2);
+
+            Check(qE1 == net::SendResult::Queued && qE2 == net::SendResult::Queued
+                && qA == net::SendResult::Queued && qB == net::SendResult::ReplacedPending && qC == net::SendResult::Queued
+                && bCleanNoMix && inFlightUntouched && pendingIsC && tcpPreserved,
+                "HostSim1203: Replaces unsent multi-part batch cleanly, keeps in-flight batch immutable, and preserves TCP events",
+                counters);
+        }
+
+        // 2. 탄환 상태 최적화 전후 비교: 일반 등속 탄환 제외, 특수 탄환(patternType 2/3)만 스냅샷 포함 시 크기/조각 감소
+        {
+            std::vector<ObjectStateRecord> fullRecords;
+            std::vector<ObjectStateRecord> optimizedRecords;
+
+            for (ObjectId id = 1; id <= 7; ++id) // 플레이어 2 + 몬스터 5
+            {
+                ObjectStateRecord r{};
+                r.objectId = id;
+                r.kind = (id <= 2) ? NetObjectKind::PLAYER : NetObjectKind::MONSTER;
+                r.subType = 1;
+                r.alive = 1;
+                r.hp = 10;
+                r.maxHp = 10;
+                fullRecords.push_back(r);
+                optimizedRecords.push_back(r);
+            }
+            for (ObjectId id = 8; id <= 117; ++id) // 일반 등속 탄환 100발 + 특수 탄환(patternType 2/3) 10발
+            {
+                const std::uint8_t pat = (id > 107) ? static_cast<std::uint8_t>((id % 2) + 2) : 1;
+                ObjectStateRecord r{};
+                r.objectId = id;
+                r.kind = NetObjectKind::PROJ_MONSTER;
+                r.subType = 1;
+                r.alive = 1;
+                r.fsmState = pat;
+                r.hp = 1;
+                r.maxHp = 1;
+                fullRecords.push_back(r);
+                if (pat == 2 || pat == 3)
+                    optimizedRecords.push_back(r);
+            }
+
+            std::uint32_t seqFull = 1, seqOpt = 1;
+            net::SnapshotBatch fullBatch{}, optBatch{};
+            CHostWorldSync::BuildSnapshotBatch(1000, 12, seqFull, fullRecords, fullBatch);
+            CHostWorldSync::BuildSnapshotBatch(1000, 12, seqOpt, optimizedRecords, optBatch);
+
+            auto totalEncodedBytes = [](const net::SnapshotBatch& b) {
+                std::size_t sum = 0;
+                std::vector<std::uint8_t> buf;
+                for (const auto& p : b.parts)
+                    if (CPacketCodec::Encode(p, buf) == CodecError::NONE) sum += buf.size();
+                return sum;
+                };
+
+            const std::size_t fullBytes = totalEncodedBytes(fullBatch);
+            const std::size_t optBytes = totalEncodedBytes(optBatch);
+
+            std::cout << "[12/03 OPT] full=" << fullBatch.parts.size() << " parts (" << fullBytes << "B)"
+                << " -> optimized=" << optBatch.parts.size() << " part (" << optBytes << "B)\n";
+
+            Check(fullBatch.parts.size() == 4 && optBatch.parts.size() == 1
+                && optBytes < fullBytes && optBatch.parts[0].payload.index() != 0
+                && std::get<StateSnapshotPayload>(optBatch.parts[0].payload).objects.size() == 17,
+                "HostSim1203: Bullet state optimization excludes uniform bullets while preserving special bullets (4 parts -> 1 part)",
+                counters);
+        }
+    }
 }
 
 int main()
@@ -1659,6 +1873,9 @@ int main()
     RunHostSim1129Suite(counters);
     RunHostSim1130Suite(counters);
     RunHostSim1201Suite(counters);
+    RunHostSim1202Suite(counters);
+    RunHostSim1203Suite(counters);
+
 
     std::cout << "-------------------------------------------------------------------\n";
     std::cout << "Passed: " << counters.passed << '\n';
