@@ -62,7 +62,7 @@ void CBossPatorl1STate::update()
     m_fAdt += fDT;
     m_fSTimeAcc += fDT;
     m_fMTimeAcc += fDT;
-    if (!m_bPhaseChanged && GetMonster()->GetInfo().fHP <= 4000)
+    if (!m_bPhaseChanged && GetMonster()->GetInfo().fHP <= 40.f)
     {
         m_bPhaseChanged = true;
         m_fSTimeAcc = 0.f;
