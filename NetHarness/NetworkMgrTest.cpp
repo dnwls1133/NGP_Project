@@ -6,8 +6,10 @@
 #include "../net/SendContract.h"
 #include "TcpTestSupport.h"
 #include "GameFlowTest.h"
+#include "SessionDataTest.h"
 
 #include <ws2tcpip.h>
+#include <algorithm>
 #include <chrono>
 #include <iostream>
 #include <thread>
@@ -19,6 +21,23 @@ namespace network
 {
     struct SnapshotBatchTestAccess
     {
+        template<typename Test>
+        static bool WithLocalPeers(Test&& test)
+        {
+            CNetworkMgr host;
+            CNetworkMgr client;
+            return std::forward<Test>(test)(host, client);
+        }
+
+        static std::size_t CountReceived(CNetworkMgr& mgr, protocol::MessageType type, std::uint32_t sessionId)
+        {
+            std::lock_guard lock(mgr.receiveMutex);
+            return static_cast<std::size_t>(std::count_if(mgr.recvQueue.begin(), mgr.recvQueue.end(),
+                [type, sessionId](const ReceivedMessage& received) {
+                    return received.message.header.type == type && received.message.header.sessionId == sessionId;
+                }));
+        }
+
         template<typename Test>
         static bool WithConnectedHost(Test&& test)
         {
@@ -1823,6 +1842,131 @@ namespace network_mgr_test
 
         std::cout << "[SUITE] PASS\n";
         return true;
+    }
+
+    bool RunSessionReset(unsigned short tcpPort, unsigned short udpPort)
+    {
+        using network::CSessionMgr;
+        using network::SessionState;
+        using Access = network::SnapshotBatchTestAccess;
+
+        const bool passed = Access::WithLocalPeers([&](CNetworkMgr& hostNetwork, CNetworkMgr& clientNetwork) {
+            CSessionMgr host(hostNetwork);
+            CSessionMgr client(clientNetwork);
+
+            const auto check = [](bool condition, const char* step) {
+                auto& out = condition ? std::cout : std::cerr;
+                out << (condition ? "[PASS] " : "[FAIL] ") << step << '\n';
+                return condition;
+                };
+
+            const auto startRound = [&](const char* step) {
+                if (!CheckRequest(host.StartHost(tcpPort, udpPort), "Start host") ||
+                    !WaitForSessionState(host, SessionState::Listening, "Host listening", 5s) ||
+                    !CheckRequest(client.StartClient("127.0.0.1", tcpPort, udpPort), "Start client"))
+                    return false;
+
+                bool hostReadyRequested = false;
+                bool clientReadyRequested = false;
+                const auto failed = [](SessionState state) {
+                    return state == SessionState::Failed || state == SessionState::Disconnected || state == SessionState::Rejected;
+                    };
+
+                return WaitFor(step, 10s, [&] {
+
+                    host.Update();
+                    client.Update();
+
+                    if (failed(host.GetState()) || failed(client.GetState()) || !session_data_test::AdvanceSession(host, hostReadyRequested) || !session_data_test::AdvanceSession(client, clientReadyRequested))
+                        return PollResult::Failed;
+
+                    return (host.GetState() == SessionState::Started && client.GetState() == SessionState::Started) ? PollResult::Passed : PollResult::Pending;
+                    });
+                };
+
+            const auto waitForReceived = [&](MessageType type, std::uint32_t sessionId, std::size_t count, const char* step) {
+                return WaitFor(step, 3s, [&] {
+                    return Access::CountReceived(clientNetwork, type, sessionId) >= count ? PollResult::Passed : PollResult::Pending;
+                    });
+                };
+
+            if (!startRound("Session A started on both peers"))
+                return false;
+
+            const auto sessionA = host.GetSessionId();
+            if (!check(sessionA != 0 && client.GetSessionId() == sessionA, "Session A IDs match"))
+                return false;
+
+            protocol::SpawnPayload spawn{};
+            spawn.eventId = 1;
+            spawn.objectId = 101;
+            auto pendingSpawn = spawn;
+            pendingSpawn.eventId = 2;
+            pendingSpawn.objectId = 102;
+            const auto startTickA = host.GetStartInfo().startHostTick;
+            if (!CheckQueued(host.SendSpawn(spawn, startTickA), "Queue first Session A SPAWN") ||
+                !CheckQueued(host.SendSpawn(pendingSpawn, startTickA), "Queue pending Session A SPAWN") ||
+                !waitForReceived(MessageType::SPAWN, sessionA, 2, "Both Session A events reached the client"))
+                return false;
+
+            client.Update();
+            protocol::SpawnPayload receivedSpawn{};
+            protocol::PacketHeader header{};
+            if (!check(client.TryReceiveSpawn(receivedSpawn, header) && receivedSpawn == spawn && header.sessionId == sessionA && Access::CountReceived(clientNetwork, MessageType::SPAWN, sessionA) == 0, "Session A consumed the first event and left the second in its game queue"))
+                return false;
+
+            client.Stop();
+            if (!WaitForSessionState(host, SessionState::Disconnected, "Host detected Session A disconnect", 5s))
+                return false;
+            host.Stop();
+
+            if (!check(host.GetState() == SessionState::Idle && client.GetState() == SessionState::Idle &&
+                host.GetSessionId() == 0 && client.GetSessionId() == 0, "Stop reset both peers to Idle") ||
+                !startRound("Session B started on the same ports"))
+                return false;
+
+            const auto sessionB = host.GetSessionId();
+            ReceivedMessage unexpected{};
+            if (!check(sessionB != 0 && sessionB != sessionA && client.GetSessionId() == sessionB,
+                "Session B has a new matching session ID") ||
+                !check(!client.TryReceiveGame(unexpected), "Session B game queue has no pending Session A event"))
+                return false;
+
+            const auto snapshotTick = host.GetStartInfo().startHostTick + 3;
+            const auto currentBatch = MakeSnapshotBatch(snapshotTick, 1, sessionB);
+            auto staleBatch = currentBatch;
+            staleBatch.parts.front().header.sessionId = sessionA;
+
+            if (!CheckQueued(hostNetwork.EnqueueSnapshotBatch(staleBatch), "Send old-session snapshot over Session B UDP socket") ||
+                !waitForReceived(MessageType::STATE_SNAPSHOT, sessionA, 1, "Old-session snapshot reached the client transport"))
+                return false;
+
+            client.Update();
+            if (!check(client.GetState() == SessionState::Started && !client.TryReceiveGame(unexpected),
+                "Client rejected the old session ID") ||
+                !CheckQueued(host.EnqueueSnapshotBatch(currentBatch), "Queue current-session snapshot") ||
+                !waitForReceived(MessageType::STATE_SNAPSHOT, sessionB, 1, "Current-session snapshot reached the client transport"))
+                return false;
+
+            client.Update();
+            protocol::StateSnapshotPayload snapshot{};
+            const auto& expectedSnapshot = std::get<protocol::StateSnapshotPayload>(currentBatch.parts.front().payload);
+            if (!check(client.TryReceiveSnapshot(snapshot, header) && header.sessionId == sessionB && snapshot == expectedSnapshot,
+                "Client accepted the current session snapshot"))
+                return false;
+
+            spawn.objectId = 201;
+            if (!CheckQueued(host.SendSpawn(spawn, snapshotTick), "Reuse Session A event ID in Session B") ||
+                !waitForReceived(MessageType::SPAWN, sessionB, 1, "Reused event ID reached the client transport"))
+                return false;
+
+            client.Update();
+            return check(client.TryReceiveSpawn(receivedSpawn, header) && header.sessionId == sessionB &&
+                receivedSpawn == spawn && !client.TryReceiveGame(unexpected), "Client accepted the reused event ID once in Session B");
+            });
+
+        std::cout << (passed ? "[SUITE] PASS\n" : "[SUITE] FAIL\n");
+        return passed;
     }
 
     bool RunSessionBadTokenClient(const std::string& hostIp, unsigned short tcpPort, unsigned short udpPort)

@@ -33,6 +33,7 @@ namespace network_mgr_test
     bool RunQueueTest(bool host, const std::string& hostIp, unsigned short tcpPort, unsigned short udpPort);
     bool RunSessionApproval(bool host, const std::string& hostIp, unsigned short tcpPort, unsigned short udpPort, SessionJoinTest joinTest = SessionJoinTest::Normal, SessionHeartbeatTest heartbeatTest = SessionHeartbeatTest::None);
     bool RunSessionRoomLifecycle(unsigned short tcpPort, unsigned short udpPort);
+    bool RunSessionReset(unsigned short tcpPort, unsigned short udpPort);
     bool RunSessionBadTokenClient(const std::string& hostIp, unsigned short tcpPort, unsigned short udpPort);
     bool RunSnapshotBatchTest();
 }
