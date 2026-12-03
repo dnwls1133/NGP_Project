@@ -22,8 +22,10 @@ CBackground::CBackground()
     GetAnimator()->CreateAnimation(L"Stage1_Background",m_pTex, Vec2(0.f, 0.f), Vec2(540.f, 960.f), Vec2(540.f, 0.f), 0.048f, 60);
     
 
-      // Animation 저장해보기
-    //GetAnimator()->FindAnimation(L"Stage1_Background")->Save(L"animation\\Stage1_Background.anim");
+    // Animation 저장해보기
+#ifndef _DEBUG
+    GetAnimator()->FindAnimation(L"Stage1_Background")->Save(L"animation\\Stage1_Background.anim");
+#endif
 
     GetAnimator()->Play(L"Stage1_Background", true);
 }
