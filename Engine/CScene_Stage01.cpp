@@ -3,6 +3,8 @@
 #include "CObject.h"
 
 #include "CPlayer.h"
+#include "CPlayerDead.h"
+#include "CItem.h"
 #include "CMonster.h"
 #include "CMissile.h"
 #include "CBackground.h"
@@ -39,6 +41,33 @@
 #include <cmath>
 #include <utility>
 
+namespace
+{
+    constexpr float SnapshotLerpDuration = host::SIM_FIXED_DT * host::STATE_PUBLISH_INTERVAL_TICKS;
+    constexpr float EntryFadeDuration = 1.5f;
+    constexpr float ClearFadeDuration = 3.f;
+    constexpr float FailCardDuration = 5.f;
+    constexpr float FailFadeDuration = 5.f;
+}
+
+#ifdef _DEBUG
+namespace
+{
+    void LogItemPickupApplied(const network::CSessionMgr& session, const protocol::CombatEventPayload& combat)
+    {
+        const char* role = session.IsHost() ? "[HOST]" : "[CLIENT]";
+        const bool pickedBySelf = combat.instigatorPlayerId == session.GetLocalPlayerId();
+        const char* message = pickedBySelf ? "ITEM_PICKED applied for self" : "ITEM_PICKED applied for teammate";
+        std::cout << role << ' ' << message
+            << ", eventId=" << combat.eventId
+            << ", itemId=" << combat.sourceObjectId
+            << ", pickerSlot=" << static_cast<int>(combat.instigatorPlayerId)
+            << ", level=" << static_cast<int>(combat.updatedPlayerLevel)
+            << ", teamScore=" << combat.teamScore << '\n';
+    }
+}
+#endif
+
 CScene_Stage01::CScene_Stage01()
     :m_bClear(false)
     , m_bFail(false)
@@ -54,210 +83,247 @@ CScene_Stage01::~CScene_Stage01()
 {
 }
 
-void CScene_Stage01::update()
+bool CScene_Stage01::ConfirmItemPickup(protocol::ObjectId itemId, protocol::PlayerSlot slot)
 {
+    assert(itemId != 0);
+    assert(slot < m_playerObjectIds.size());
+
+    auto* player = GetPlayer(slot);
+    assert(player != nullptr);
+
     auto& session = CCore::GetInst()->GetSession();
-
-    if (session.GetState() != network::SessionState::Started)
-        return;
-
-    // 입력 생성
-    std::uint8_t moveBits = protocol::MoveBit::NONE;
-    std::uint8_t fireHeld = 0;
-    if (KEY_HOLD(KEY::UP)) moveBits |= protocol::MoveBit::UP;
-    if (KEY_HOLD(KEY::DOWN)) moveBits |= protocol::MoveBit::DOWN;
-    if (KEY_HOLD(KEY::LEFT)) moveBits |= protocol::MoveBit::LEFT;
-    if (KEY_HOLD(KEY::RIGHT)) moveBits |= protocol::MoveBit::RIGHT;
-    if (KEY_HOLD(KEY::S)) fireHeld = 1;
-
-    if (session.IsHost())
+    if (!session.IsHost() ||
+        session.GetState() != network::SessionState::Started ||
+        !m_playerSpawnsQueued)
     {
-        using Clock = std::chrono::steady_clock;
-        const auto nowMs = static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now().time_since_epoch()).count());
+        return false;
+    }
 
-        // 세션이 승인한 참가자 입력을 호스트 입력 처리기에 전달한다.
-        protocol::PlayerInputPayload input{};
-        std::uint64_t receivedTimeMs = 0;
-        while (session.TryReceivePlayerInput(input, receivedTimeMs)) { m_hostInput.SubmitPlayerInput(input, receivedTimeMs); }
+    if (player->IsDead() || !player->IsAlivePlayer())
+    {
+        return false;
+    }
 
-        if (!m_bFail)
-        {
-            m_hostTickAccumulator += CTimeMgr::GetInst()->GetDT();
+    const int scoreBefore = CRankMgr::GetInst()->CurrentRanking.Score;
+    player->ApplyItemReward();
+    const int scoreAfter = CRankMgr::GetInst()->CurrentRanking.Score;
 
-            for (std::uint32_t tick = 0; tick < host::MAX_TICKS_PER_FRAME && m_hostTickAccumulator >= host::SIM_FIXED_DT; ++tick)
-            {
-                m_hostInput.ApplyInputNeutralization(nowMs);
+    protocol::CombatEventPayload combat{};
+    combat.eventId = m_nextSpawnEventId + 1;
+    combat.kind = protocol::CombatEventKind::ITEM_PICKED;
+    combat.instigatorPlayerId = slot;
+    combat.sourceObjectId = itemId;
+    combat.targetObjectId = m_playerObjectIds[slot];
+    combat.confirmedHp = player->getHP();
+    combat.updatedPlayerLevel = static_cast<std::uint8_t>(player->getLv());
+    combat.scoreDelta = scoreAfter - scoreBefore;
+    combat.teamScore = static_cast<std::uint32_t>(scoreAfter);
 
-                if (auto* p0 = GetPlayer(0); p0 && !p0->IsDead())
-                    p0->Simulate(moveBits, fireHeld, host::SIM_FIXED_DT);
+    protocol::Message message{};
+    message.header.type = protocol::MessageType::COMBAT_EVENT;
+    message.header.sessionId = session.GetSessionId();
+    message.header.sequence = combat.eventId;
+    message.header.hostTick = m_hostTick;
+    message.payload = combat;
+    m_pendingItemEvents.push_back(message);
 
-                if (auto* p1 = GetPlayer(1); p1 && !p1->IsDead())
-                {
-                    p1->Simulate(
-                        m_hostInput.GetLastAppliedMoveBits(1),
-                        m_hostInput.GetLastAppliedFireHeld(1),
-                        host::SIM_FIXED_DT
-                    );
-                }
-
-                ++m_hostTick;
-
-                const auto ticksSinceStart = m_hostTick - session.GetStartInfo().startHostTick;
-                if (m_playerSpawnsQueued && ticksSinceStart % host::STATE_PUBLISH_INTERVAL_TICKS == 0)
-                {
-                    const auto* p0 = GetPlayer(0);
-                    const auto* p1 = GetPlayer(1);
-
-                    if (p0 && p1)
-                    {
-                        protocol::StateSnapshotPayload snapshot{};
-                        snapshot.snapshotTick = m_hostTick;
-                        snapshot.partIndex = 0;
-                        snapshot.partCount = 1;
-                        snapshot.objects.push_back(p0->ExportStateRecord(m_playerObjectIds[0]));
-                        snapshot.objects.push_back(p1->ExportStateRecord(m_playerObjectIds[1]));
-
-                        protocol::Message message{};
-                        message.header.type = protocol::MessageType::STATE_SNAPSHOT;
-                        message.header.sessionId = session.GetSessionId();
-                        message.header.sequence = m_hostTick;
-                        message.header.hostTick = m_hostTick;
-                        message.payload = std::move(snapshot);
-
-                        net::SnapshotBatch batch{};
-                        batch.parts.push_back(std::move(message));
-
-                        const auto result = session.EnqueueSnapshotBatch(batch);
+    m_nextSpawnEventId = combat.eventId;
 
 #ifdef _DEBUG
-                        if (result != net::SendResult::Queued && result != net::SendResult::ReplacedPending && result != net::SendResult::QueueFull)
-                            std::cerr << "[HOST] STATE_SNAPSHOT enqueue failed, tick=" << m_hostTick << ", result=" << static_cast<int>(result) << '\n';
-#else
-                        (void)result;
+    LogItemPickupApplied(session, combat);
 #endif
-                    }
-                }
-                m_hostTickAccumulator -= host::SIM_FIXED_DT;
-            }
+    return true;
+}
 
-            for (CObject* obj : GetGroupObject(GROUP_TYPE::PROJ_PLAYER)) {
-                if (obj == nullptr || obj->IsDead() ||
-                    obj->GetObjectId() <= m_lastSyncedMissileObjectId)
-                    continue;
+void CScene_Stage01::ReportMonsterCombat(protocol::ObjectId monsterId, protocol::ObjectId missileId, protocol::PlayerSlot ownerSlot, std::int32_t confirmedHp, bool died, std::int32_t scoreDelta, std::uint32_t teamScore)
+{
+    auto& session = CCore::GetInst()->GetSession();
+    if (!session.IsHost() || session.GetState() != network::SessionState::Started
+        || monsterId == 0)
+        return;
 
-                
-                m_lastSyncedMissileObjectId = obj->GetObjectId();
+    protocol::CombatEventPayload combat{};
+    combat.eventId = ++m_nextSpawnEventId;
+    combat.kind = protocol::CombatEventKind::DAMAGE_APPLIED;
+    combat.instigatorPlayerId = ownerSlot;
+    combat.sourceObjectId = missileId;
+    combat.targetObjectId = monsterId;
+    combat.confirmedHp = confirmedHp;
+    combat.scoreDelta = scoreDelta;
+    combat.teamScore = teamScore;
 
-                protocol::Message message{};
-                message.header.type = protocol::MessageType::SPAWN;
-                message.header.sessionId = session.GetSessionId();
-                message.header.hostTick = m_hostTick;
-                message.header.sequence = ++m_nextSpawnEventId;
-                message.payload = obj->ExportSpawnPayload(message.header.sequence);
+    protocol::Message msg{};
+    msg.header.type = protocol::MessageType::COMBAT_EVENT;
+    msg.header.sessionId = session.GetSessionId();
+    msg.header.sequence = combat.eventId;
+    msg.header.hostTick = m_hostTick;
+    msg.payload = combat;
+    m_pendingItemEvents.push_back(msg);
 
-                session.EnqueueSend(net::Channel::Tcp, message);
-            }
+    if (died) {
+        combat.eventId = ++m_nextSpawnEventId;
+        combat.kind = protocol::CombatEventKind::ENTITY_DIED;
+        msg.header.sequence = combat.eventId;
+        msg.payload = combat;
+        m_pendingItemEvents.push_back(msg);
+    }
+
+}
+
+void CScene_Stage01::QueueDespawn(protocol::ObjectId objectId, protocol::DespawnReason reason)
+{
+    auto& session = CCore::GetInst()->GetSession();
+    if (!session.IsHost() || session.GetState() != network::SessionState::Started
+        || objectId == 0)
+        return;
+    protocol::DespawnPayload despawn{};
+    despawn.eventId = ++m_nextSpawnEventId;
+    despawn.objectId = objectId;
+    despawn.reason = reason;
+
+    protocol::Message msg{};
+    msg.header.type = protocol::MessageType::DESPAWN;
+    msg.header.sessionId = session.GetSessionId();
+    msg.header.sequence = despawn.eventId;
+    msg.header.hostTick = m_hostTick;
+    msg.payload = despawn;
+    m_pendingItemEvents.push_back(msg);
+}
+
+void CScene_Stage01::EvaluateHostMatchOutcome()
+{
+    if (m_bClear || m_bFail)
+        return;
+
+    bool anyAlive = false;
+    for (PlayerId slot = 0; slot < MAX_PLAYERS; ++slot) {
+        if (auto* player = GetPlayer(slot); player && player->IsAlivePlayer()) {
+            anyAlive = true;
+            break;
         }
     }
-    else
+
+    const auto outcome = host::EvaluateTeamOutcome(m_bBossDefeated, !anyAlive);
+    if (!outcome.has_value())
+        return;
+
+    if (*outcome == protocol::MatchOutcome::VICTORY) {
+        Clear();
+    }
+    else if (*outcome == protocol::MatchOutcome::DEFEAT) {
+        Fail();
+    }
+}
+
+void CScene_Stage01::SendMatchResultOnce(protocol::MatchOutcome outcome)
+{
+    if (m_bResultSent)
+        return;
+
+    auto& session = CCore::GetInst()->GetSession();
+    if (!session.IsHost())
+        return;
+
+    protocol::ResultPayload result{};
+    result.eventId = ++m_nextSpawnEventId;
+    result.outcome = outcome;
+    result.finalTeamScore = static_cast<std::uint32_t>(
+        CRankMgr::GetInst()->CurrentRanking.Score > 0
+        ? CRankMgr::GetInst()->CurrentRanking.Score
+        : 0);
+
+    protocol::Message message{};
+    message.header.type = protocol::MessageType::RESULT;
+    message.header.sessionId = session.GetSessionId();
+    message.header.hostTick = m_hostTick;
+    message.header.sequence = result.eventId;
+    message.payload = result;
+
+    const auto sendResult = session.EnqueueSend(net::Channel::Tcp, message);
+    if (sendResult == net::SendResult::Queued) {
+        m_bResultSent = true;
+#ifdef _DEBUG
+        std::cout << "[HOST] RESULT confirmed"
+            << ", sessionId=" << message.header.sessionId
+            << ", hostTick=" << message.header.hostTick
+            << ", eventId=" << result.eventId
+            << ", outcome=" << (result.outcome == protocol::MatchOutcome::VICTORY ? "VICTORY" : "DEFEAT")
+            << ", finalTeamScore=" << result.finalTeamScore << '\n';
+#endif
+    }
+#ifdef _DEBUG
+    else {
+        std::cerr << "[HOST] RESULT enqueue failed"
+            << ", sessionId=" << message.header.sessionId
+            << ", hostTick=" << message.header.hostTick
+            << ", eventId=" << result.eventId
+            << ", sendResult=" << static_cast<int>(sendResult) << '\n';
+    }
+#endif
+}
+
+bool CScene_Stage01::FlushItemEvents()
+{
+    auto& session = CCore::GetInst()->GetSession();
+    while (!m_pendingItemEvents.empty())
     {
-        const auto inputRate = session.GetStartInfo().inputRateHz;
-        if (inputRate > 0)
+        const auto result = session.EnqueueSend(net::Channel::Tcp, m_pendingItemEvents.front());
+        if (result != net::SendResult::Queued)
         {
-            const double interval = 1.0 / inputRate;
-            m_inputSendAccumulator += CTimeMgr::GetInst()->GetDT();
-
-            if (m_inputSendAccumulator >= interval)
-            {
-                // 프레임이 밀려도 이번 키 상태는 한 번만 등록한다.
-                m_inputSendAccumulator = std::fmod(m_inputSendAccumulator, interval);
-
-                const auto result = session.SendPlayerInput(moveBits, fireHeld);
-            }
+#ifdef _DEBUG
+            std::cerr << "[HOST] ITEM_PICKED enqueue failed, result=" << static_cast<int>(result) << '\n';
+#endif
+            return false;
         }
+        m_pendingItemEvents.pop_front();
+    }
+    return true;
+}
 
-        network::ReceivedMessage received{};
-        while (session.TryReceiveGame(received))
+void CScene_Stage01::OnObjectAdded(CObject* _pObj, GROUP_TYPE _eType)
+{
+    auto& session = CCore::GetInst()->GetSession();
+    if (!session.IsHost() || session.GetState() !=
+        network::SessionState::Started)
+        return;
+
+    if (_pObj == nullptr || _pObj->IsDead())
+        return;
+
+    if (_eType != GROUP_TYPE::PROJ_PLAYER
+        && _eType != GROUP_TYPE::PROJ_MONSTER
+        && _eType != GROUP_TYPE::MONSTER
+        && _eType != GROUP_TYPE::ITEM
+        && !(_eType == GROUP_TYPE::DEAD_PLAYER && dynamic_cast<CPlayerDead*>(_pObj)))
+    {
+        return;
+    }
+
+    const protocol::ObjectId objectId = _pObj->GetObjectId();
+    if (objectId == 0 || objectId <= m_lastQueuedSpawnObjectId)
+        return;
+
+    m_lastQueuedSpawnObjectId = objectId;
+    m_pendingSpawns.push_back(_pObj->ExportSpawnPayload(0));
+}
+
+void CScene_Stage01::update()
+{
+    if (m_entryFadeAlpha > 0.f && !CSceneMgr::GetInst()->IsLoadingTransitionActive())
+    {
+        if (m_waitingForEntryFade)
         {
-            if (const auto* spawn = std::get_if<protocol::SpawnPayload>(&received.message.payload))
-            {
-                if (spawn->kind == protocol::NetObjectKind::PLAYER && spawn->ownerPlayerId < m_remotePlayers.size())
-                {
-                    auto& remote = m_remotePlayers[spawn->ownerPlayerId];
-                    if (remote.objectId != spawn->objectId)
-                    {
-                        remote.objectId = spawn->objectId;
-                        remote.lastSnapshotTick.reset();
-                    }
-                }
-                else if (spawn->kind == protocol::NetObjectKind::PROJ_PLAYER)
-                {
-                    Vec2 vel(spawn->vel.x / 100.f, spawn->vel.y / 100.f);
-
-                    float speed = vel.Length();
-
-                    CMissile* pMissile = new CMissile();
-                    pMissile->SetObjectId(spawn->objectId);
-                    pMissile->init(GROUP_TYPE::PROJ_PLAYER);
-                    pMissile->SetPos(Vec2(spawn->pos.x / 100.f, spawn->pos.y / 100.f));
-                    pMissile->SetScale(Vec2(25.f, 25.f));
-                    pMissile->SetDir(speed > 0.f ? vel : Vec2(0.f, 1.f));
-                    pMissile->ChangemType(static_cast<MISSILE_TYPE>(spawn->subType));
-                    pMissile->SetVec(static_cast<int>(speed));
-                    pMissile->SetType(spawn->patternType);
-                    pMissile->SetOwnerPlayerId(spawn->ownerPlayerId);
-                    pMissile->SetDamage(spawn->damage);
-                    pMissile->SetName(L"Missile_Player");
-                    AddObject(pMissile, GROUP_TYPE::PROJ_PLAYER);
-                }
-                continue;
-            }
-            else if (const auto* result = std::get_if<protocol::ResultPayload>(&received.message.payload))
-            {
-                CRankMgr::GetInst()->CurrentRanking.Score = static_cast<int>(result->finalTeamScore);
-                if (result->outcome == protocol::MatchOutcome::DEFEAT)
-                {
-                    Fail();
-                }
-                else if (result->outcome == protocol::MatchOutcome::VICTORY)
-                {
-                    Clear();
-                }
-                continue;
-            }
-
-            const auto* snapshot = std::get_if<protocol::StateSnapshotPayload>(&received.message.payload);
-            if (!snapshot)
-                continue;
-
-            for (const auto& object : snapshot->objects)
-            {
-                if (object.kind != protocol::NetObjectKind::PLAYER)
-                    continue;
-
-                for (protocol::PlayerSlot slot = 0; slot < m_remotePlayers.size(); ++slot)
-                {
-                    auto& remote = m_remotePlayers[slot];
-                    if (remote.objectId == 0 || remote.objectId != object.objectId)
-                        continue;
-
-                    if (remote.lastSnapshotTick && snapshot->snapshotTick <= *remote.lastSnapshotTick)
-                    {
-                        break;
-                    }
-
-                    if (auto* player = GetPlayer(slot))
-                    {
-                        // 프로토콜 좌표는 1/100 픽셀 단위다.
-                        player->SetPos(Vec2(object.pos.x / 100.f, object.pos.y / 100.f));
-                        remote.lastSnapshotTick = snapshot->snapshotTick;
-                    }
-                    break;
-                }
-            }
+            m_waitingForEntryFade = false;
+        }
+        else
+        {
+            m_entryFadeAlpha = std::clamp(m_entryFadeAlpha - fDT / EntryFadeDuration, 0.f, 1.f);
         }
     }
 
+    auto& session = CCore::GetInst()->GetSession();
+    using network::SessionState;
+    const auto state = session.GetState();
 
     if (!m_bFail)
     {
@@ -265,31 +331,41 @@ void CScene_Stage01::update()
         m_dAcc += fDT;
     }
 
+    if (session.IsHost() && state == network::SessionState::Started)
+    {
+        // Send SPAWN before combat events that reference the new objects.
+        while (!m_pendingSpawns.empty())
+        {
+            auto spawn = m_pendingSpawns.front();
+            spawn.eventId = m_nextSpawnEventId + 1;
+            const auto result = session.SendSpawn(spawn, m_hostTick);
+            if (result == net::SendResult::Queued)
+            {
+                m_nextSpawnEventId = spawn.eventId;
+            }
+            else if (result == net::SendResult::QueueFull)
+            {
+                return;
+            }
+            else
+            {
+#ifdef _DEBUG
+                std::cerr << "[HOST] SPAWN dropped due to error, objectId=" << spawn.objectId
+                    << ", result=" << static_cast<int>(result) << '\n';
+#endif
+            }
+            m_pendingSpawns.pop_front();
+        }
 
+        if (!FlushItemEvents())
+            return;
+    }
 
     if (m_bClear)
     {
         if (m_fClearAcc == 0.f)
         {
-            if (session.IsHost())
-            {
-                protocol::ResultPayload result{};
-                result.eventId = ++m_nextSpawnEventId;
-                result.outcome = protocol::MatchOutcome::VICTORY;
-                result.finalTeamScore = static_cast<std::uint32_t>(
-                    CRankMgr::GetInst()->CurrentRanking.Score > 0
-                    ? CRankMgr::GetInst()->CurrentRanking.Score
-                    : 0);
-
-                protocol::Message message{};
-                message.header.type = protocol::MessageType::RESULT;
-                message.header.sessionId = session.GetSessionId();
-                message.header.hostTick = m_hostTick;
-                message.header.sequence = result.eventId;
-                message.payload = result;
-
-                session.EnqueueSend(net::Channel::Tcp, message);
-            }
+            SendMatchResultOnce(protocol::MatchOutcome::VICTORY);
 
             m_pHud->SetActive(false);
             CRankMgr::GetInst()->SetPlayer(nullptr);
@@ -308,37 +384,18 @@ void CScene_Stage01::update()
                 if (auto* player = GetPlayer(slot))
                     player->setclear();
             }
-            CCamera::GetInst()->FadeOut(3.f);
         }
         m_fClearAcc += fDT;
-        if (m_fClearAcc > 3.f)
+        if (m_fClearAcc >= ClearFadeDuration)
         {
-
             ChangeScene(SCENE_TYPE::CREDITS);
-            m_fClearAcc = 0;
         }
     }
     else if (m_bFail)
     {
         if (m_fClearAcc == 0.f)
         {
-            if (session.IsHost())
-            {
-                protocol::ResultPayload result{};
-                result.eventId = ++m_nextSpawnEventId;
-                result.outcome = protocol::MatchOutcome::DEFEAT;
-                result.finalTeamScore = static_cast<std::uint32_t>(
-                    CRankMgr::GetInst()->CurrentRanking.Score > 0
-                    ? CRankMgr::GetInst()->CurrentRanking.Score
-                    : 0);
-                protocol::Message message{};
-                message.header.type = protocol::MessageType::RESULT;
-                message.header.sessionId = session.GetSessionId();
-                message.header.hostTick = m_hostTick;
-                message.header.sequence = result.eventId;
-                message.payload = result;
-                session.EnqueueSend(net::Channel::Tcp, message);
-            }
+            SendMatchResultOnce(protocol::MatchOutcome::DEFEAT);
 
             m_pHud->SetActive(false);
 
@@ -378,24 +435,97 @@ void CScene_Stage01::update()
             //CCamera::GetInst()->FadeIn(0.5f);
         }
         */
-        if (5.f + fDT >= m_fClearAcc && m_fClearAcc > 5.f)
-        {
-
-            CCamera::GetInst()->FadeOut(5.f);
-        }
-        if (m_fClearAcc >= 10.f)
+        if (m_fClearAcc >= FailCardDuration + FailFadeDuration)
         {
             CRankMgr::GetInst()->SetPlayer(nullptr);
             ChangeScene(SCENE_TYPE::TITLE);
-
-            m_fClearAcc = 0.f;
-
-
         }
-
     }
     else
     {
+        if (state == SessionState::Disconnected || state == SessionState::Failed)
+        {
+            // TODO: 상대 연결 끊어지거나 종료했을 때 연결
+#ifdef _DEBUG
+            const auto& event = session.GetLastNetworkEvent();
+            const char* reason = "Network failed";
+
+            if (state == SessionState::Disconnected)
+            {
+                if (event.socketError == WSAETIMEDOUT)
+                    reason = "Heartbeat timeout";
+                else if (event.socketError == 0)
+                    reason = "Peer closed the TCP connection";
+                else
+                    reason = "Connection lost";
+            }
+
+            std::cout << (session.IsHost() ? "[HOST]" : "[CLIENT]")
+                << " [Stage01] " << reason
+                << ", socketError=" << event.socketError
+                << ", codecError=" << static_cast<int>(event.codecError)
+                << '\n';
+#endif
+            if (m_fClearAcc == 0.f)
+            {
+                if (session.IsHost())
+                {
+                    protocol::ResultPayload result{};
+                    result.eventId = ++m_nextSpawnEventId;
+                    result.outcome = protocol::MatchOutcome::DEFEAT;
+                    result.finalTeamScore = static_cast<std::uint32_t>(
+                        CRankMgr::GetInst()->CurrentRanking.Score > 0
+                        ? CRankMgr::GetInst()->CurrentRanking.Score
+                        : 0);
+                    protocol::Message message{};
+                    message.header.type = protocol::MessageType::RESULT;
+                    message.header.sessionId = session.GetSessionId();
+                    message.header.hostTick = m_hostTick;
+                    message.header.sequence = result.eventId;
+                    message.payload = result;
+                    session.EnqueueSend(net::Channel::Tcp, message);
+                }
+
+                m_pHud->SetActive(false);
+
+                CSoundMgr::GetInst()->PlayBGM(m_pFailTheme, false);
+
+                m_pFailCard = CResMgr::GetInst()->LoadTexture(L"Connection Lost Card", L"texture\\Stage Cards\\ConnectionLost.png");
+            }
+            m_fClearAcc += fDT;
+
+            /*
+            if (KEY_TAP(KEY::SPACE))
+            {
+                CPlayer* player = CSceneMgr::GetInst()->GetCurScene()->GetPlayer(0);
+                player->FullHP();
+                m_bFail = false;
+                m_fClearAcc = 0.f;
+                m_pFailCard = nullptr;
+                if (m_dAcc >= 130.f)
+                {
+                    CSoundMgr::GetInst()->PlayBGM(m_pBossTheme);
+                }
+                else
+                {
+                    CSoundMgr::GetInst()->PlayBGM(m_pStageTheme);
+                }
+
+                m_pHud->SetActive(true);
+
+                //CCamera::GetInst()->FadeIn(0.5f);
+            }
+            */
+            if (m_fClearAcc >= FailCardDuration + FailFadeDuration)
+            {
+                CRankMgr::GetInst()->SetPlayer(nullptr);
+                ChangeScene(SCENE_TYPE::TITLE);
+            }
+        }
+
+        if (state != SessionState::Started)
+            return;
+
         if (KEY_TAP(KEY::SPACE))
         {
             for (protocol::PlayerSlot slot = 0; slot < protocol::MAX_PROTOCOL_PLAYERS; ++slot)
@@ -405,37 +535,396 @@ void CScene_Stage01::update()
             }
         }
 
+        // 입력 생성
+        const auto moveBits = CPlayer::ReadMoveBits();
+        std::uint8_t fireHeld = 0;
+        if (KEY_HOLD(KEY::S)) fireHeld = 1;
+
         if (session.IsHost())
         {
-            const double hostElapsedSec =
-                static_cast<double>(m_hostTick - session.GetStartInfo().startHostTick)
-                * host::SIM_FIXED_DT;
-            for (auto& evt : m_vEvents)
+            using Clock = std::chrono::steady_clock;
+            const auto nowMs = static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now().time_since_epoch()).count());
+
+            // 세션이 승인한 참가자 입력을 호스트 입력 처리기에 전달한다.
+            protocol::PlayerInputPayload input{};
+            std::uint64_t receivedTimeMs = 0;
+            while (session.TryReceivePlayerInput(input, receivedTimeMs)) { m_hostInput.SubmitPlayerInput(input, receivedTimeMs); }
+
+            if (!m_bFail)
             {
-                if (!evt.triggered && hostElapsedSec >= evt.triggerTime) // 11/15 m_dAcc를 hostElapsedSec으로 수정
+                m_hostTickAccumulator += CTimeMgr::GetInst()->GetDT();
+
+                for (std::uint32_t tick = 0; tick < host::MAX_TICKS_PER_FRAME && m_hostTickAccumulator >= host::SIM_FIXED_DT; ++tick)
                 {
-                    static bool trigger = false;
-                    if (hostElapsedSec >= 130.f && !trigger)
+                    m_hostInput.ApplyInputNeutralization(nowMs);
+
+                    if (auto* p0 = GetPlayer(0); p0 && !p0->IsDead())
+                        p0->Simulate(moveBits, fireHeld, host::SIM_FIXED_DT);
+
+                    if (auto* p1 = GetPlayer(1); p1 && !p1->IsDead())
                     {
-                        CSoundMgr::GetInst()->PlayBGM(m_pBossTheme);
-                        trigger = true;
+                        p1->Simulate(
+                            m_hostInput.GetLastAppliedMoveBits(1),
+                            m_hostInput.GetLastAppliedFireHeld(1),
+                            host::SIM_FIXED_DT
+                        );
                     }
 
-                    CMonster* pMon = CMonFactory::CreateMonster(evt.type, evt.mtype, evt.spawnPos, evt.targetPos, evt.exitPos);
-                    pMon->SetName(L"Monster");
-                    AddObject(pMon, GROUP_TYPE::MONSTER);
-                    evt.triggered = true;
+                    ++m_hostTick;
+
+                    const auto ticksSinceStart = m_hostTick - session.GetStartInfo().startHostTick;
+                    if (m_playerSpawnsQueued && ticksSinceStart % host::STATE_PUBLISH_INTERVAL_TICKS == 0)
+                    {
+                        const auto* p0 = GetPlayer(0);
+                        const auto* p1 = GetPlayer(1);
+
+                        if (p0 && p1)
+                        {
+                            std::vector<protocol::ObjectStateRecord> states;
+                            states.push_back(p0->ExportStateRecord(m_playerObjectIds[0]));
+                            states.push_back(p1->ExportStateRecord(m_playerObjectIds[1]));
+
+                            // 11/21: 활성 몬스터 상태를 같은 틱의 스냅샷에 추가
+                            for (CObject* obj : GetGroupObject(GROUP_TYPE::MONSTER))
+                            {
+                                if (obj == nullptr || obj->IsDead() || obj->GetObjectId() == 0)
+                                    continue;
+                                states.push_back(static_cast<const CMonster*>(obj)->ExportStateRecord());
+                            }
+
+                            // 11/23: 가속/감속 특수 탄환(m_iType 2, 3) 상태를 스냅샷에 포함
+                            for (CObject* obj : GetGroupObject(GROUP_TYPE::PROJ_MONSTER)) {
+                                if (obj == nullptr || obj->IsDead() || obj->GetObjectId() == 0)
+                                    continue;
+                                const auto* missile = static_cast<const CMissile*>(obj);
+                                if (missile->IsSpecialPattern())
+                                    states.push_back(missile->ExportStateRecord());
+                            }
+
+                            const auto result = session.SendSnapshot(states, m_hostTick);
+
+#ifdef _DEBUG
+                            if (result != net::SendResult::Queued && result != net::SendResult::ReplacedPending && result != net::SendResult::QueueFull)
+                                std::cerr << "[HOST] STATE_SNAPSHOT enqueue failed, tick=" << m_hostTick << ", result=" << static_cast<int>(result) << '\n';
+#else
+                            (void)result;
+#endif
+                        }
+                    }
+                    m_hostTickAccumulator -= host::SIM_FIXED_DT;
+                }
+
+                const double hostElapsedSec = static_cast<double>(m_hostTick - session.GetStartInfo().startHostTick) * host::SIM_FIXED_DT;
+                for (auto& evt : m_vEvents)
+                {
+                    if (!evt.triggered && hostElapsedSec >= evt.triggerTime) // 11/15 m_dAcc를 hostElapsedSec으로 수정
+                    {
+
+                        if (hostElapsedSec >= 60.f && !m_bBossBgmPlayed)
+                        {
+                            CSoundMgr::GetInst()->PlayBGM(m_pBossTheme);
+                            m_bBossBgmPlayed = true;
+                        }
+
+                        CMonster* pMon = CMonFactory::CreateMonster(evt.type, evt.mtype, evt.spawnPos, evt.targetPos, evt.exitPos);
+                        pMon->SetName(L"Monster");
+                        CreateObject(pMon, GROUP_TYPE::MONSTER);
+                        evt.triggered = true;
+                    }
+                }
+
+                EvaluateHostMatchOutcome();
+
+            }
+        }
+        else // Client
+        {
+            const auto inputRate = session.GetStartInfo().inputRateHz;
+            if (inputRate > 0)
+            {
+                const double interval = 1.0 / inputRate;
+                m_inputSendAccumulator += CTimeMgr::GetInst()->GetDT();
+
+                if (m_inputSendAccumulator >= interval)
+                {
+                    // 프레임이 밀려도 이번 키 상태는 한 번만 등록한다.
+                    m_inputSendAccumulator = std::fmod(m_inputSendAccumulator, interval);
+
+                    const auto result = session.SendPlayerInput(moveBits, fireHeld);
                 }
             }
-            
+
+            network::ReceivedMessage received{};
+            protocol::SpawnPayload spawn{};
+            protocol::DespawnPayload despawn{};
+            protocol::CombatEventPayload combat{};
+            protocol::StateSnapshotPayload snapshot{};
+            protocol::ResultPayload result{};
+            protocol::PacketHeader header{};
+
+            while (true)
+            {
+                bool consumed = false;
+
+                if (session.TryReceiveSpawn(spawn, header))
+                {
+                    consumed = true;
+
+                    if (spawn.kind == protocol::NetObjectKind::PLAYER && spawn.ownerPlayerId < m_remotePlayers.size())
+                    {
+                        auto& remote = m_remotePlayers[spawn.ownerPlayerId];
+                        if (remote.objectId != spawn.objectId)
+                        {
+                            remote.objectId = spawn.objectId;
+                            if (auto* player = GetPlayer(spawn.ownerPlayerId))
+                            {
+                                player->ResetNetworkPosition(Vec2(spawn.pos.x / 100.f, spawn.pos.y / 100.f));
+                                player->SetConfirmedHP(spawn.hp);
+                                player->SetConfirmedLevel(spawn.subType);
+                            }
+                        }
+                    }
+                    else if (spawn.kind == protocol::NetObjectKind::PROJ_PLAYER ||
+                        spawn.kind == protocol::NetObjectKind::PROJ_MONSTER)
+                    {
+                        const bool isMonsterProjectile = spawn.kind == protocol::NetObjectKind::PROJ_MONSTER;
+                        if (isMonsterProjectile && FindObjectById(spawn.objectId) != nullptr)
+                            continue;
+
+                        const auto group = isMonsterProjectile ? GROUP_TYPE::PROJ_MONSTER : GROUP_TYPE::PROJ_PLAYER;
+                        Vec2 vel(spawn.vel.x / 100.f, spawn.vel.y / 100.f);
+
+                        float speed = vel.Length();
+
+                        CMissile* pMissile = new CMissile();
+                        pMissile->SetObjectId(spawn.objectId);
+                        pMissile->init(group);
+                        pMissile->SetPos(Vec2(spawn.pos.x / 100.f, spawn.pos.y / 100.f));
+                        pMissile->SetScale(Vec2(25.f, 25.f));
+                        pMissile->SetDir(speed > 0.f ? vel : Vec2(0.f, 1.f));
+                        pMissile->ChangemType(static_cast<MISSILE_TYPE>(spawn.subType));
+                        pMissile->SetVec(static_cast<int>(speed));
+                        pMissile->SetType(spawn.patternType);
+                        pMissile->SetOwnerPlayerId(spawn.ownerPlayerId);
+                        pMissile->SetDamage(spawn.damage);
+                        pMissile->SetName(isMonsterProjectile ? L"MsMissile" : L"Missile_Player");
+                        AddObject(pMissile, group);
+                    }
+                    else if (spawn.kind == protocol::NetObjectKind::ITEM)
+                    {
+                        if (FindObjectById(spawn.objectId) == nullptr)
+                        {
+                            auto* item = new CItem();
+                            item->ApplySpawnState(spawn);
+                            AddObject(item, GROUP_TYPE::ITEM);
+                        }
+                    }
+                    else if (spawn.kind == protocol::NetObjectKind::PLAYER_DEATH_EFFECT)
+                    {
+                        if (FindObjectById(spawn.objectId) == nullptr)
+                        {
+                            auto* effect = new CPlayerDead();
+                            effect->SetObjectId(spawn.objectId);
+                            effect->SetPos(Vec2(spawn.pos.x / 100.f, spawn.pos.y / 100.f));
+                            AddObject(effect, GROUP_TYPE::DEAD_PLAYER);
+                        }
+                    }
+                    else if (spawn.kind == protocol::NetObjectKind::MONSTER)
+                    {
+                        // spawn.objectId를 기준으로 중복 생성을 막고, 호스트와 같은 ID와 초기 위치로 몬스터를 등록
+                        if (FindObjectById(spawn.objectId) == nullptr)
+                        {
+                            Vec2 initPos(spawn.pos.x / 100.f, spawn.pos.y / 100.f);
+                            CMonster* pMon = CMonFactory::CreateMonster(
+                                static_cast<MON_TYPE>(spawn.subType),
+                                static_cast<MISSILE_PTRN>(spawn.patternType),
+                                initPos, initPos, initPos);
+                            pMon->SetObjectId(spawn.objectId);
+                            pMon->SetConfirmedHP(static_cast<float>(spawn.hp));
+                            pMon->SetName(L"Monster");
+                            AddObject(pMon, GROUP_TYPE::MONSTER);
+                        }
+                    }
+                    continue;
+                }
+
+                if (session.TryReceiveDespawn(despawn, header))
+                {
+                    consumed = true;
+
+                    // despawn.objectId의 객체를 제거하는 코드 연결
+                    if (CObject* obj = FindObjectById(despawn.objectId))
+                    {
+                        auto* mon = dynamic_cast<CMonster*>(obj);
+                        if (despawn.reason != protocol::DespawnReason::DESTROYED || mon == nullptr || !mon->GetsignalDead())
+                            DeleteObject(obj);
+                    }
+                }
+
+                if (session.TryReceiveCombatEvent(combat, header))
+                {
+                    consumed = true;
+
+                    if (combat.kind == protocol::CombatEventKind::ITEM_PICKED)
+                    {
+                        const auto slot = combat.instigatorPlayerId;
+                        if (slot >= m_remotePlayers.size() ||
+                            combat.updatedPlayerLevel < 1 ||
+                            combat.updatedPlayerLevel > 5)
+                        {
+                            continue;
+                        }
+
+                        const auto& remote = m_remotePlayers[slot];
+                        if (remote.objectId == 0 || remote.objectId != combat.targetObjectId)
+                        {
+                            continue;
+                        }
+
+                        auto* player = GetPlayer(slot);
+                        assert(player != nullptr);
+
+                        player->ApplyConfirmedItemLevel(combat.updatedPlayerLevel);
+
+                        CRankMgr::GetInst()->CurrentRanking.Score =
+                            static_cast<int>(combat.teamScore);
+
+#ifdef _DEBUG
+                        LogItemPickupApplied(session, combat);
+#endif
+                    }
+                    else if (combat.kind == protocol::CombatEventKind::DAMAGE_APPLIED
+                        || combat.kind == protocol::CombatEventKind::ENTITY_DIED)
+                    {
+                        if (combat.kind == protocol::CombatEventKind::DAMAGE_APPLIED && combat.sourceObjectId != 0)
+                        {
+                            auto* missile = dynamic_cast<CMissile*>(FindObjectById(combat.sourceObjectId));
+                            if (missile == nullptr || missile->IsDead())
+                            {
+                                if (auto* target = FindObjectById(combat.targetObjectId))
+                                {
+                                    missile = new CMissile();
+                                    missile->SetObjectId(combat.sourceObjectId);
+                                    missile->SetPos(target->GetPos());
+                                    missile->SetDir(Vec2(0.f, 1.f));
+                                    missile->SetName(L"Missile_Player");
+                                    AddObject(missile, GROUP_TYPE::PROJ_PLAYER);
+                                }
+                            }
+
+                            if (missile != nullptr && !missile->IsDead())
+                                missile->PlayHitEffect();
+                        }
+
+                        if (auto* mon = dynamic_cast<CMonster*>(FindObjectById(combat.targetObjectId)))
+                        {
+                            mon->SetConfirmedHP(static_cast<float>(combat.confirmedHp));
+                            if (combat.kind == protocol::CombatEventKind::ENTITY_DIED)
+                                mon->BeginDeath();
+                            else if (combat.confirmedHp > 0)
+                                mon->BeginHitFlash();
+                        }
+
+                        if (combat.kind == protocol::CombatEventKind::ENTITY_DIED)
+                            CRankMgr::GetInst()->CurrentRanking.Score = static_cast<int>(combat.teamScore);
+                    }
+                }
+
+                if (session.TryReceiveSnapshot(snapshot, header))
+                {
+                    consumed = true;
+
+                    for (const auto& object : snapshot.objects)
+                    {
+                        if (object.kind == protocol::NetObjectKind::MONSTER)
+                        {
+                            if (auto* mon = dynamic_cast<CMonster*>(FindObjectById(object.objectId)))
+                                mon->ApplyMonsterSnapshot(object, snapshot.snapshotTick);
+
+                            continue;
+                        }
+
+                        if (object.kind == protocol::NetObjectKind::PROJ_MONSTER) {
+                            if (auto* missile = dynamic_cast<CMissile*>
+                                (FindObjectById(object.objectId))) {
+                                if (!missile->IsDead() && missile->ApplySnapshotPosition(
+                                    Vec2(object.pos.x / 100.f, object.pos.y / 100.f),
+                                    snapshot.snapshotTick, SnapshotLerpDuration))
+                                {
+                                    missile->ApplySnapshotVelocity(
+                                        Vec2(object.vel.x / 100.f, object.vel.y / 100.f));
+                                }
+                            }
+                            continue;
+                        }
+
+                        if (object.kind != protocol::NetObjectKind::PLAYER)
+                            continue;
+
+                        for (protocol::PlayerSlot slot = 0; slot < m_remotePlayers.size(); ++slot)
+                        {
+                            auto& remote = m_remotePlayers[slot];
+
+                            if (remote.objectId == 0 || remote.objectId != object.objectId)
+                                continue;
+
+                            if (auto* player = GetPlayer(slot))
+                            {
+                                const bool applied = slot == session.GetLocalPlayerId()
+                                    ? player->ApplyLocalSnapshotPosition(object, snapshot.snapshotTick,
+                                        (snapshot.snapshotTick - session.GetStartInfo().startHostTick) * host::SIM_FIXED_DT,
+                                        SnapshotLerpDuration)
+                                    : player->ApplySnapshotPosition(Vec2(object.pos.x / 100.f, object.pos.y / 100.f),
+                                        snapshot.snapshotTick, object.alive ? SnapshotLerpDuration : 0.f);
+                                if (!applied)
+                                    break;
+
+                                player->SetConfirmedHP(object.hp);
+                                player->SetConfirmedLevel(object.subType);
+
+                                if (object.alive == 0) {
+                                    player->setdead();
+                                    player->SetRespawnInvincible(false);
+                                }
+                                else {
+                                    player->SetRespawnInvincible(object.fsmState == 1);
+                                }
+                            }
+
+                            break;
+                        }
+                    }
+                }
+
+                if (session.TryReceiveResult(result, header))
+                {
+                    CRankMgr::GetInst()->CurrentRanking.Score = static_cast<int>(result.finalTeamScore);
+
+#ifdef _DEBUG
+                    std::cout << "[CLIENT] RESULT applied"
+                        << ", sessionId=" << header.sessionId
+                        << ", hostTick=" << header.hostTick
+                        << ", eventId=" << result.eventId
+                        << ", outcome=" << (result.outcome == protocol::MatchOutcome::VICTORY ? "VICTORY" : "DEFEAT")
+                        << ", finalTeamScore=" << result.finalTeamScore << '\n';
+#endif
+
+                    if (result.outcome == protocol::MatchOutcome::DEFEAT)
+                        Fail();
+
+                    else if (result.outcome == protocol::MatchOutcome::VICTORY)
+                        Clear();
+
+                    break;
+                }
+
+                if (!consumed)
+                    break;
+            }
         }
-
-        
     }
-
-
-
 }
+
 void CScene_Stage01::render(HDC _dc)
 {
     CScene::render(_dc);
@@ -453,50 +942,36 @@ void CScene_Stage01::render(HDC _dc)
         , (int)resolution.x
         , (int)resolution.y);
 
-    if (m_pClearCard)
+    for (CTexture* card : {m_pClearCard, m_pFailCard})
     {
-        const Vec2 resolution = CCore::GetInst()->GetResolution();
+        if (!card)
+            continue;
 
-        const Vec2 position = Vec2(resolution.x / 2.0f, resolution.y / 2.0f);  // 중심 위치
-        const Vec2 scale = Vec2(resolution.x, resolution.y);     // 출력될 크기
-
-        const int width = static_cast<int>(m_pClearCard->Width());   // 원본 너비
-        const int height = static_cast<int>(m_pClearCard->Height());  // 원본 높이
-
-        TransparentBlt(
-            _dc,
-            static_cast<int>(position.x - width / 2),
-            static_cast<int>(position.y - height / 2),
-            width,
-            height,
-            m_pClearCard->GetDC(),
-            0, 0,
-            width, height,
-            RGB(255, 0, 255)
-        );
+        const auto width = static_cast<LONG>(card->Width());
+        const auto height = static_cast<LONG>(card->Height());
+        const auto x = static_cast<LONG>(resolution.x / 2.f - width / 2);
+        const auto y = static_cast<LONG>(resolution.y / 2.f - height / 2);
+        card->DrawOutlined(_dc, RECT{x, y, x + width, y + height}, RECT{0, 0, width, height});
     }
 
-    if (m_pFailCard)
+    float exitFadeAlpha = 0.f;
+    if (m_bClear)
     {
-        const Vec2 resolution = CCore::GetInst()->GetResolution();
+        exitFadeAlpha = m_fClearAcc / ClearFadeDuration;
+    }
+    else if (m_fClearAcc >= FailCardDuration)
+    {
+        exitFadeAlpha = (m_fClearAcc - FailCardDuration) / FailFadeDuration;
+    }
 
-        const Vec2 position = Vec2(resolution.x / 2.0f, resolution.y / 2.0f);  // 중심 위치
-        const Vec2 scale = Vec2(resolution.x, resolution.y);     // 출력될 크기
-
-        const int width = static_cast<int>(m_pFailCard->Width());   // 원본 너비
-        const int height = static_cast<int>(m_pFailCard->Height());  // 원본 높이
-
-        TransparentBlt(
-            _dc,
-            static_cast<int>(position.x - width / 2),
-            static_cast<int>(position.y - height / 2),
-            width,
-            height,
-            m_pFailCard->GetDC(),
-            0, 0,
-            width, height,
-            RGB(255, 0, 255)
-        );
+    const float fadeAlpha = (std::max)(m_entryFadeAlpha, std::clamp(exitFadeAlpha, 0.f, 1.f));
+    if (fadeAlpha > 0.f && m_fadeTexture)
+    {
+        BLENDFUNCTION blend = {};
+        blend.BlendOp = AC_SRC_OVER;
+        blend.SourceConstantAlpha = static_cast<BYTE>(fadeAlpha * 255.f);
+        AlphaBlend(_dc, 0, 0, resolution.x, resolution.y,
+            m_fadeTexture->GetDC(), 0, 0, 1, 1, blend);
     }
 }
 void CScene_Stage01::Enter()
@@ -506,8 +981,12 @@ void CScene_Stage01::Enter()
     {
         CAnimator preload;
         preload.LoadAnimation(L"animation\\Boss1Enemy_Move.anim");
-        preload.LoadAnimation(L"animation\\Boss1Enemy_Hit.anim");
         preload.LoadAnimation(L"animation\\Boss1Enemy_Dead.anim");
+        preload.LoadAnimation(L"animation\\Boss1Enemy_Hit.anim");
+        preload.LoadAnimation(L"animation\\MonsterMissile0.anim");
+        preload.LoadAnimation(L"animation\\MonsterMissile1.anim");
+        preload.LoadAnimation(L"animation\\MonsterMiddleMissile1.anim");
+        preload.LoadAnimation(L"animation\\MonsterMiddleMissile2.anim");
     }
 
     CRankMgr::GetInst()->CurrentRanking.Score = 0;
@@ -550,6 +1029,10 @@ void CScene_Stage01::Enter()
     m_hostInput.ResetSession(session.GetSessionId());
     m_inputSendAccumulator = 0.0;
     m_remotePlayers = {};
+    m_pendingItemEvents.clear();
+    m_bBossBgmPlayed = false;
+    m_bBossDefeated = false;
+    m_bResultSent = false;
 
     // Monster Object 추가
 
@@ -569,16 +1052,16 @@ void CScene_Stage01::Enter()
         CColliderMgr::GetInst()->CheckGroup(GROUP_TYPE::PLAYER, GROUP_TYPE::ITEM);
         CColliderMgr::GetInst()->CheckGroup(GROUP_TYPE::PLAYER, GROUP_TYPE::MONSTER);
     }
-    
+
     //Camera 지정
 
     CCamera::GetInst()->SetLookAt(vResolution / 2.f);
 
-    CCamera::GetInst()->FadeOut(1.5f);
-    CCamera::GetInst()->FadeIn(1.5f);
+    m_fadeTexture = CResMgr::GetInst()->CreateTexture(L"Stage Black Fade", 1, 1);
+    PatBlt(m_fadeTexture->GetDC(), 0, 0, 1, 1, BLACKNESS);
+    m_entryFadeAlpha = 1.f;
+    m_waitingForEntryFade = true;
     m_dAcc = 0.f;
-    //Camera 효과 지정
-   // CCamera::GetInst()->Fadeout(5.f);
 
     CSoundMgr::GetInst()->PlayBGM(m_pStageTheme);
 
@@ -592,7 +1075,8 @@ void CScene_Stage01::Enter()
     m_hostTick = 0;
     m_playerSpawnsQueued = false;
     m_nextSpawnEventId = 2;
-    m_lastSyncedMissileObjectId = 0;
+    m_lastQueuedSpawnObjectId = 0;
+    m_pendingSpawns.clear();
 
     if (session.IsHost() && session.GetState() == network::SessionState::Started)
     {
@@ -624,14 +1108,7 @@ void CScene_Stage01::Enter()
             spawn.vel = record.vel;
             spawn.hp = record.hp;
 
-            protocol::Message message{};
-            message.header.type = protocol::MessageType::SPAWN;
-            message.header.sessionId = session.GetSessionId();
-            message.header.hostTick = m_hostTick;
-            message.header.sequence = spawn.eventId;
-            message.payload = spawn;
-
-            const auto result = session.EnqueueSend(net::Channel::Tcp, message);
+            const auto result = session.SendSpawn(spawn, m_hostTick);
             if (result != net::SendResult::Queued)
             {
 #ifdef _DEBUG
@@ -648,13 +1125,32 @@ void CScene_Stage01::Enter()
 
 void CScene_Stage01::Exit()
 {
+    auto& session = CCore::GetInst()->GetSession();
+    const bool wasHost = session.IsHost();
+    const auto prevSessionId = session.GetSessionId();
+
+
+    session.Stop();
+    m_hostInput.ResetSession(0);
+    m_pendingItemEvents.clear();
     DeleteAll();
     m_dAcc = 0;
     m_bClear = false;
     m_bFail = false;
     m_fClearAcc = 0.f;
     m_vEvents.clear();
+    m_pendingSpawns.clear();
+    m_bBossBgmPlayed = false;
+    m_bBossDefeated = false;
+    m_bResultSent = false;
     CColliderMgr::GetInst()->Reset();
+
+#ifdef _DEBUG
+    std::cout << (wasHost ? "[HOST]" : "[CLIENT]")
+        << " Stage01 Exit: session stopped and scene resources cleared"
+        << ", sessionId=" << prevSessionId << '\n';
+#endif
+
 }
 
 void CScene_Stage01::InitEvents()
@@ -665,7 +1161,7 @@ void CScene_Stage01::InitEvents()
     RECT rBackrect = { (vBackPos.x - vBackScale.x / 2.f),(vBackPos.y - vBackScale.y / 2.f),(vBackPos.x + vBackScale.x / 2.f),(vBackPos.x + vBackScale.y / 2.f) };
 
 
-    for (int i = 1; i < 80; ++i)
+    for (int i = 1; i <= 25; ++i)
     {
         if (i % 2 == 0)
         {
@@ -863,6 +1359,12 @@ void CScene_Stage01::InitEvents()
 
 
     m_vEvents.push_back({ 130.f,MON_TYPE::BOSS,MISSILE_PTRN::PTRN1,Vec2(vBackPos.x,  (float)rBackrect.top - 200.f),Vec2((float)vBackPos.x, (float)rBackrect.bottom / 2.f - 300.f),Vec2((float)vBackPos.x, -400.f) });
+
+    constexpr double timeScale = 60.0 / 130.0;
+    for (auto& evt : m_vEvents)
+    {
+        evt.triggerTime *= timeScale;
+    }
 
 }
 

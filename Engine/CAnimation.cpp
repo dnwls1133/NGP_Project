@@ -8,6 +8,8 @@
 #include "CPathMgr.h"
 #include "CResMgr.h"
 
+#include <unordered_map>
+
 
 CAnimation::CAnimation()
 	: m_pAnimator(nullptr)
@@ -47,40 +49,38 @@ void CAnimation::update()
 	}
 }
 
-void CAnimation::render(HDC _dc)
+void CAnimation::render(HDC dc, bool drawWhite)
 {
-	if (m_bFinish)
-		return;
-	CObject* pObj = m_pAnimator->GetObj();
-	Vec2 vPos = pObj->GetPos();
-	Vec2 vRenderPos = CCamera::GetInst()->GetRenderPos(vPos);
-	vRenderPos += m_vecFrm[m_iCurFrm].vOffset; // Ovject Position Offset만큼 추가 이동위치
+    if (m_bFinish)
+        return;
 
+    const tAnimFrm& frame = m_vecFrm[m_iCurFrm];
+    Vec2 renderPos = CCamera::GetInst()->GetRenderPos(m_pAnimator->GetObj()->GetPos());
+    renderPos += frame.vOffset;
 
-	
-	int iWidith = (int)m_pTex->Width();
-	int iHeight = (int)m_pTex->Height();
+    const int width = static_cast<int>(frame.vSlicce.x);
+    const int height = static_cast<int>(frame.vSlicce.y);
+    const POINT dest = {
+        static_cast<LONG>(renderPos.x - frame.vSlicce.x / 2.f),
+        static_cast<LONG>(renderPos.y - frame.vSlicce.y / 2.f)
+    };
+    const LONG sourceX = static_cast<LONG>(frame.vLT.x);
+    const LONG sourceY = static_cast<LONG>(frame.vLT.y);
 
+    if (m_pAnimator->IsOutlineEnabled())
+    {
+        m_pTex->DrawOutline(dc, RECT{dest.x, dest.y, dest.x + width, dest.y + height},
+            RECT{sourceX, sourceY, sourceX + width, sourceY + height});
+    }
 
-	//BitBlt(_dc, int(vPos.x - (float)(iWidith / 2))
-	//	, int(vPos.y - (float)(iHeight / 2))
-	//	, iWidith, iHeight
-	//	, m_pTex->GetDC()
-	//	, 0, 0, SRCCOPY);
+    HDC spriteDC = m_pTex->GetDC();
+    if (drawWhite)
+        spriteDC = m_pTex->GetWhiteDC();
+    else if (m_pAnimator->IsBlueTintEnabled())
+        spriteDC = m_pTex->GetBlueTintDC();
 
-	
-	
-	TransparentBlt(_dc
-		, (int)(vRenderPos.x - m_vecFrm[m_iCurFrm].vSlicce.x / 2.f)
-		, (int)(vRenderPos.y - m_vecFrm[m_iCurFrm].vSlicce.y / 2.f)
-		, (int)(m_vecFrm[m_iCurFrm].vSlicce.x )
-		, (int)(m_vecFrm[m_iCurFrm].vSlicce.y )
-		, m_pTex->GetDC()
-		, (int)m_vecFrm[m_iCurFrm].vLT.x
-		, (int)m_vecFrm[m_iCurFrm].vLT.y
-		, (int)m_vecFrm[m_iCurFrm].vSlicce.x
-		, (int)m_vecFrm[m_iCurFrm].vSlicce.y
-		, RGB(255,0,255));
+    TransparentBlt(dc, dest.x, dest.y, width, height,
+        spriteDC, sourceX, sourceY, width, height, RGB(255, 0, 255));
 }
 
 void CAnimation::Create(CTexture* _pTex, Vec2 _vLT, Vec2 _vSliceSize, Vec2 _vStep, float _fDuration, UINT _iFrameCount)
@@ -162,6 +162,23 @@ void CAnimation::Save(const wstring& _strRelativePath)
 
 void CAnimation::Load(const wstring& _strRelativePath)
 {
+    struct CachedAnimationData
+    {
+        wstring strName;
+        CTexture* pTex = nullptr;
+        vector<tAnimFrm> vecFrm;
+    };
+    static std::unordered_map<wstring, CachedAnimationData> s_animCache;
+
+    auto cachedIt = s_animCache.find(_strRelativePath);
+    if (cachedIt != s_animCache.end())
+    {
+        m_strName = cachedIt->second.strName;
+        m_pTex = cachedIt->second.pTex;
+        m_vecFrm = cachedIt->second.vecFrm;
+        return;
+    }
+
     wstring strFilePath = CPathMgr::GetInst()->GetContentPath();
     strFilePath += _strRelativePath;
 
@@ -239,8 +256,7 @@ void CAnimation::Load(const wstring& _strRelativePath)
         m_vecFrm.push_back(frm);
     }
 
-
-
-
     fclose(pFile);
+
+    s_animCache.emplace(_strRelativePath, CachedAnimationData{ m_strName, m_pTex, m_vecFrm });
 }

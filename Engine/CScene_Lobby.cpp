@@ -4,6 +4,7 @@
 #include "CCore.h"
 #include "CKeyMgr.h"
 #include "CMenuItem.h"
+#include "CPanelUI.h"
 #include "CPathMgr.h"
 #include "CResMgr.h"
 #include "CSoundMgr.h"
@@ -12,7 +13,36 @@
 #include "CNetworkMgr.h"
 #include "CSessionMgr.h"
 
+#include <cmath>
 #include <iostream>
+
+namespace
+{
+    void DrawLobbyLogo(HDC canvas, CTexture* logo, const RECT& bounds, int opticalOffsetX = 0)
+    {
+        assert(canvas);
+        assert(logo);
+
+        const int width = static_cast<int>(logo->Width());
+        const int height = static_cast<int>(logo->Height());
+
+        const int availableWidth = bounds.right - bounds.left;
+        const int availableHeight = bounds.bottom - bounds.top;
+
+        const float scaleX = static_cast<float>(availableWidth) / width;
+        const float scaleY = static_cast<float>(availableHeight) / height;
+        const float scale = scaleX < scaleY ? scaleX : scaleY;
+
+        const int drawWidth = static_cast<int>(width * scale);
+        const int drawHeight = static_cast<int>(height * scale);
+        const int drawX = bounds.left + (availableWidth - drawWidth) / 2
+            + static_cast<int>(std::lround(opticalOffsetX * scale));
+        const int drawY = bounds.top + (availableHeight - drawHeight) / 2;
+
+        logo->DrawOutlined(canvas, RECT{drawX, drawY, drawX + drawWidth, drawY + drawHeight},
+            RECT{0, 0, width, height});
+    }
+}
 
 CScene_Lobby::CScene_Lobby()
     : m_pBackground(nullptr)
@@ -26,26 +56,9 @@ void CScene_Lobby::Enter()
 {
     inputRoomCode.clear();
     leavingLobby = false;
+    requestedReady.reset();
+    readyAfterJoin = false;
 
-    m_backButton = new CMenuItem(
-        CResMgr::GetInst()->LoadTexture(L"Back Idle", L"texture\\Menu Items\\Go Back\\Sprite_Label_GoBack_0.png"),
-        CResMgr::GetInst()->LoadTexture(L"Back Hover", L"texture\\Menu Items\\Go Back\\Sprite_Label_GoBack_1.png")
-    );
-    m_backButton->SetPos(Vec2(940.0f, 770.0f));
-    m_backButton->SetScale(Vec2(210.0f, 70.0f));
-    m_backButton->SetClickedCallBack(
-        [](DWORD_PTR context, DWORD_PTR)
-        {
-            auto* lobby = reinterpret_cast<CScene_Lobby*>(context);
-            lobby->leavingLobby = true;
-
-            CCore::GetInst()->GetSession().Stop();
-            std::cout << "[LOBBY] Leaving room\n";
-            ChangeScene(SCENE_TYPE::TITLE);
-        },
-        reinterpret_cast<DWORD_PTR>(this), 0
-    );
-    AddObject(m_backButton, GROUP_TYPE::UI);
 
     // 배경 로드
     {
@@ -65,7 +78,7 @@ void CScene_Lobby::Enter()
         AddFontResourceEx(fontPath.c_str(), FR_PRIVATE, NULL);
 
         m_hFont = CreateFont(
-            -48,
+            -72,
             0,
             0,
             0,
@@ -90,6 +103,12 @@ void CScene_Lobby::Enter()
 #endif
 
     auto& session = CCore::GetInst()->GetSession();
+    m_pRoomCodeLogo = session.IsHost()
+        ? CResMgr::GetInst()->LoadTexture(L"ShareRoomCode", L"texture\\Sprite_Logo_ShareRoomCode.png")
+        : CResMgr::GetInst()->LoadTexture(L"EnterRoomCode", L"texture\\Sprite_Logo_EnterRoomCode.png");
+    m_pWaitPlayerLogo = CResMgr::GetInst()->LoadTexture(L"WaitPlayer", L"texture\\Sprite_Logo_WaitPlayer.png");
+    m_pEnterPlayerLogo = CResMgr::GetInst()->LoadTexture(L"EnterPlayer", L"texture\\Sprite_Logo_EnterPlayer.png");
+    m_pWaitDecisionLogo = CResMgr::GetInst()->LoadTexture(L"WaitDecision", L"texture\\Sprite_Logo_WaitDecision.png");
 
     if (session.IsHost())
     {
@@ -100,6 +119,76 @@ void CScene_Lobby::Enter()
 
     if (!session.IsHost())
         std::cout << "[CLIENT] Enter room code, then press Enter\n";
+
+    auto* panelTexture = CResMgr::GetInst()->LoadTexture(
+        L"Lobby Panel", L"texture\\Panels\\Sprite_Panel_Lobby.png");
+    const Vec2 resolution = CCore::GetInst()->GetResolution();
+    constexpr int panelTextureHeight = 1080;
+    constexpr int panelSourceTop = 83;
+    constexpr int panelSourceBottom = 1057;
+    constexpr int panelSourceHeight = panelSourceBottom - panelSourceTop;
+    const int panelHeight = static_cast<int>(std::lround(resolution.y * panelSourceHeight / panelTextureHeight));
+    const int panelTop = (static_cast<int>(resolution.y) - panelHeight) / 2;
+    auto* panel = new CPanelUI(*panelTexture,
+        RECT{0, panelSourceTop, static_cast<LONG>(panelTexture->Width()), panelSourceBottom});
+    panel->SetPos(Vec2(0.f, static_cast<float>(panelTop)));
+    panel->SetScale(Vec2(resolution.x, static_cast<float>(panelHeight)));
+    panel->SetContentRenderer([this, panelTop](HDC dc, Vec2 pos)
+    {
+        RenderPanelContents(dc, pos, panelTop);
+    });
+
+    const Vec2 buttonSize(210.0f, 70.0f);
+    const Vec2 actionPosition(985.0f, 684.0f - panelTop);
+
+    m_startButton = new CMenuItem(
+        CResMgr::GetInst()->LoadTexture(L"Start Idle", L"texture\\Menu Items\\Start Game\\Sprite_Label_StartGame_0.png"),
+        CResMgr::GetInst()->LoadTexture(L"Start Hover", L"texture\\Menu Items\\Start Game\\Sprite_Label_StartGame_1.png")
+    );
+    m_startButton->SetPos(actionPosition);
+    m_startButton->SetScale(buttonSize);
+    m_startButton->SetClickedCallBack([](DWORD_PTR context, DWORD_PTR)
+        {
+            reinterpret_cast<CScene_Lobby*>(context)->SubmitHostStart();
+        }, reinterpret_cast<DWORD_PTR>(this), 0
+    );
+    panel->AddChild(m_startButton);
+
+    m_readyButton = new CMenuItem(
+        CResMgr::GetInst()->LoadTexture(L"Ready Idle", L"texture\\Menu Items\\Ready Game\\Sprite_Label_ReadyGame_0.png"),
+        CResMgr::GetInst()->LoadTexture(L"Ready Hover", L"texture\\Menu Items\\Ready Game\\Sprite_Label_ReadyGame_1.png")
+    );
+    m_readyButton->SetPos(actionPosition);
+    m_readyButton->SetScale(buttonSize);
+    m_readyButton->SetClickedCallBack([](DWORD_PTR context, DWORD_PTR)
+        {
+            reinterpret_cast<CScene_Lobby*>(context)->SubmitClientAction();
+        }, reinterpret_cast<DWORD_PTR>(this), 0);
+    panel->AddChild(m_readyButton);
+
+    m_backButton = new CMenuItem(
+        CResMgr::GetInst()->LoadTexture(L"Back Idle", L"texture\\Menu Items\\Go Back\\Sprite_Label_GoBack_0.png"),
+        CResMgr::GetInst()->LoadTexture(L"Back Hover", L"texture\\Menu Items\\Go Back\\Sprite_Label_GoBack_1.png")
+    );
+    m_backButton->SetPos(Vec2(983.0f, 784.0f - panelTop));
+    m_backButton->SetScale(buttonSize);
+    m_backButton->SetClickedCallBack(
+        [](DWORD_PTR context, DWORD_PTR)
+        {
+            auto* lobby = reinterpret_cast<CScene_Lobby*>(context);
+            lobby->leavingLobby = true;
+
+            CCore::GetInst()->GetSession().Stop();
+            std::cout << "[LOBBY] Leaving room\n";
+            ChangeScene(SCENE_TYPE::TITLE);
+        },
+        reinterpret_cast<DWORD_PTR>(this), 0
+    );
+    panel->AddChild(m_backButton);
+    panel->PlayEntrance();
+    AddObject(panel, GROUP_TYPE::UI);
+
+    UpdateActionButtons();
 }
 
 void CScene_Lobby::update()
@@ -123,40 +212,17 @@ void CScene_Lobby::update()
 
     auto& session = CCore::GetInst()->GetSession();
 
-    if (KEY_TAP(KEY::ENTER) && !session.IsHost())
+    if (readyAfterJoin && session.GetState() == network::SessionState::UdpRegistered)
     {
-        const auto state = session.GetState();
-        if (state == network::SessionState::Failed || state == network::SessionState::Rejected || state == network::SessionState::Disconnected)
-            session.Stop();
-
-        if (session.GetState() != network::SessionState::Idle)
-            return;
-
-        const std::string code(inputRoomCode.begin(), inputRoomCode.end());
-        const auto result = session.JoinRoom(code, 40000, 40001);
-
-        std::cout << "[CLIENT] Join by room code. result=" << static_cast<int>(result) << '\n';
-
-        if (result == network::NetworkResult::InvalidArgument)
-            std::cerr << "[CLIENT] Invalid room code\n";
+        readyAfterJoin = false;
+        SubmitReady(true);
     }
+    else if (KEY_TAP(KEY::ENTER) ||
+        (KEY_TAP(KEY::R) && session.GetState() == network::SessionState::UdpRegistered))
+        SubmitClientAction();
 
-    if (KEY_TAP(KEY::R) &&
-        session.GetState() == network::SessionState::UdpRegistered && !session.IsHost())
-    {
-        const bool ready = !session.IsClientReady();
-        const auto result = session.RequestReady(ready);
-
-        std::cout << "[CLIENT] READY requested=" << ready
-            << ", result=" << static_cast<int>(result) << '\n';
-    }
-
-    if (KEY_TAP(KEY::S) &&
-        session.IsHost() && session.GetState() == network::SessionState::UdpRegistered)
-    {
-        const auto result = session.RequestLoad();
-        std::cout << "[HOST] LOAD requested. result=" << static_cast<int>(result) << '\n';
-    }
+    if (KEY_TAP(KEY::S))
+        SubmitHostStart();
 
     if (session.GetState() == network::SessionState::Loading)
     {
@@ -172,12 +238,92 @@ void CScene_Lobby::update()
         }
     }
 
+    UpdateActionButtons();
+
     if (session.GetState() == network::SessionState::Started)
     {
         leavingLobby = true;
         ChangeScene(SCENE_TYPE::STAGE_01);
         return;
     }
+}
+
+void CScene_Lobby::SubmitClientAction()
+{
+    auto& session = CCore::GetInst()->GetSession();
+    if (leavingLobby || session.IsHost())
+        return;
+
+    using network::SessionState;
+    const auto state = session.GetState();
+    if (state == SessionState::UdpRegistered)
+    {
+        SubmitReady(!requestedReady.value_or(session.IsClientReady()));
+        return;
+    }
+
+    if (state == SessionState::Failed || state == SessionState::Rejected || state == SessionState::Disconnected)
+        session.Stop();
+
+    if (session.GetState() != SessionState::Idle)
+        return;
+
+    const std::string code(inputRoomCode.begin(), inputRoomCode.end());
+    const auto result = session.JoinRoom(code, 40000, 40001);
+    readyAfterJoin = result == network::NetworkResult::Success;
+    UpdateActionButtons();
+
+    std::cout << "[CLIENT] Join by room code. result=" << static_cast<int>(result) << '\n';
+
+    if (result == network::NetworkResult::InvalidArgument)
+        std::cerr << "[CLIENT] Invalid room code\n";
+}
+
+void CScene_Lobby::SubmitReady(bool ready)
+{
+    auto& session = CCore::GetInst()->GetSession();
+    const auto result = session.RequestReady(ready);
+    if (result == net::SendResult::Queued)
+        requestedReady = ready;
+    std::cout << "[CLIENT] READY requested=" << ready
+        << ", result=" << static_cast<int>(result) << std::endl;
+    UpdateActionButtons();
+}
+
+void CScene_Lobby::SubmitHostStart()
+{
+    auto& session = CCore::GetInst()->GetSession();
+    if (leavingLobby || !session.IsHost() || session.GetState() != network::SessionState::UdpRegistered)
+        return;
+
+    if (!session.IsClientReady())
+    {
+        std::cout << "[HOST] Waiting for Client ready" << std::endl;
+        return;
+    }
+
+    const auto result = session.RequestLoad();
+    std::cout << "[HOST] LOAD requested. result=" << static_cast<int>(result) << std::endl;
+    UpdateActionButtons();
+}
+
+void CScene_Lobby::UpdateActionButtons()
+{
+    const auto& session = CCore::GetInst()->GetSession();
+    using network::SessionState;
+    const auto state = session.GetState();
+    if (state != SessionState::UdpRegistered)
+        requestedReady.reset();
+
+    const bool canJoin = state == SessionState::Idle || state == SessionState::Failed ||
+        state == SessionState::Rejected || state == SessionState::Disconnected;
+    if (canJoin)
+        readyAfterJoin = false;
+
+    const bool canReady = state == SessionState::UdpRegistered;
+
+    m_startButton->SetActive(session.IsHost() && state == SessionState::UdpRegistered && session.IsClientReady());
+    m_readyButton->SetActive(!session.IsHost() && (canJoin || canReady));
 }
 
 void CScene_Lobby::LogSessionState()
@@ -220,7 +366,7 @@ void CScene_Lobby::LogSessionState()
         if (session.IsHost())
             std::cout << (ready ? ". Press S to start" : ". Waiting for Client ready");
         else
-            std::cout << ". Press R to toggle ready";
+            std::cout << ". Press Enter to ready";
     }
 
     if (state == SessionState::Failed || state == SessionState::Disconnected)
@@ -261,10 +407,11 @@ void CScene_Lobby::ResumeHostWaiting()
 
 void CScene_Lobby::render(HDC _dc)
 {
+    const Vec2 resolution = CCore::GetInst()->GetResolution();
+
     // 배경 그리기
     if (m_pBackground)
     {
-        const Vec2 resolution = CCore::GetInst()->GetResolution();
         const Vec2 position = (Vec2(resolution.x / 2.0f, resolution.y / 2.0f));
         const Vec2 scale = (Vec2(resolution.x, resolution.y));
         const int width = m_pBackground->Width();
@@ -285,32 +432,39 @@ void CScene_Lobby::render(HDC _dc)
         );
     }
 
+    CScene::render(_dc);
+}
+
+void CScene_Lobby::RenderPanelContents(HDC _dc, Vec2 panelPos, int targetTop)
+{
+    const Vec2 resolution = CCore::GetInst()->GetResolution();
+    const LONG panelTop = static_cast<LONG>(panelPos.y);
+    const LONG offsetY = panelTop - targetTop;
+
     auto& session = CCore::GetInst()->GetSession();
 
     // 메시지
     {
         SetBkMode(_dc, TRANSPARENT);
-        SetTextColor(_dc, RGB(255, 215, 0));
+        SetTextColor(_dc, RGB(49, 19, 84));
 
         HFONT hOld = (HFONT)SelectObject(_dc, m_hFont);
 
-        const Vec2 resolution = CCore::GetInst()->GetResolution();
+        const LONG logoHalfHeight = static_cast<LONG>(resolution.y * 0.04f);
         RECT messageRect = {
             static_cast<LONG>(resolution.x * 0.1f),
-            static_cast<LONG>(resolution.y * 0.38f),
+            panelTop - logoHalfHeight,
             static_cast<LONG>(resolution.x * 0.9f),
-            static_cast<LONG>(resolution.y * 0.46f)
+            panelTop + logoHalfHeight
         };
         RECT addressRect = {
             static_cast<LONG>(resolution.x * 0.1f),
-            static_cast<LONG>(resolution.y * 0.51f),
+            static_cast<LONG>(resolution.y * 0.49f) + offsetY,
             static_cast<LONG>(resolution.x * 0.9f),
-            static_cast<LONG>(resolution.y * 0.59f)
+            static_cast<LONG>(resolution.y * 0.61f) + offsetY
         };
 
-        LPCTSTR message = session.IsHost()
-            ? TEXT("함께할 유저에게 코드를 공유하세요!")
-            : TEXT("함께할 유저의 코드를 입력해주세요");
+        DrawLobbyLogo(_dc, m_pRoomCodeLogo, messageRect);
 
         const std::string roomCode = session.GetRoomCode();
         const std::wstring hostCode(roomCode.begin(), roomCode.end());
@@ -319,71 +473,62 @@ void CScene_Lobby::render(HDC _dc)
             ? hostCode.c_str()
             : inputRoomCode.c_str();
 
-        DrawText(_dc, message, -1, &messageRect, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
         DrawText(_dc, address, -1, &addressRect, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
 
         SelectObject(_dc, hOld);
     }
 
-    if (session.GetState() == network::SessionState::UdpRegistered)
+    using network::SessionState;
+    const auto state = session.GetState();
+    constexpr int waitingLogoOpticalOffsetX = 22;
+    const RECT statusRect = {
+        static_cast<LONG>(resolution.x * 0.1f),
+        static_cast<LONG>(resolution.y * 0.65f) + offsetY,
+        static_cast<LONG>(resolution.x * 0.9f),
+        static_cast<LONG>(resolution.y * 0.73f) + offsetY
+    };
+
+    if (session.IsHost())
     {
-        if (session.IsHost())
+        if (state == SessionState::UdpRegistered && session.IsClientReady())
         {
-            // Client 레디 상태 표시
-            if (session.IsClientReady())
-            {
-                if (m_backButton)
-                {
-                    DeleteObject(m_backButton);
-                    m_backButton = nullptr;
-                }
-
-                if (!m_startButton)
-                {
-                    m_startButton = new CMenuItem(
-                        CResMgr::GetInst()->LoadTexture(L"Start Idle", L"texture\\Menu Items\\Start Game\\Sprite_Label_StartGame_0.png"),
-                        CResMgr::GetInst()->LoadTexture(L"Start Hover", L"texture\\Menu Items\\Start Game\\Sprite_Label_StartGame_1.png")
-                    );
-                    m_startButton->SetPos(Vec2(940.0f, 770.0f));
-                    m_startButton->SetScale(Vec2(210.0f, 70.0f));
-                    m_startButton->SetClickedCallBack(
-                        [](DWORD_PTR context, DWORD_PTR)
-                        {
-                            CCore::GetInst()->GetSession().RequestLoad();
-                        },
-                        reinterpret_cast<DWORD_PTR>(this), 0
-                    );
-                    AddObject(m_startButton, GROUP_TYPE::UI);
-                }
-            }
+            DrawLobbyLogo(_dc, m_pEnterPlayerLogo, statusRect);
         }
-        else
+        else if ((state == SessionState::Listening ||
+                  state == SessionState::AwaitingJoin ||
+                  state == SessionState::AwaitingUdpRegister) || !session.IsClientReady())
         {
-            session.RequestReady(true);
-
-            SetBkMode(_dc, TRANSPARENT);
-            SetTextColor(_dc, RGB(0, 255, 0));
-            HFONT hOld = (HFONT)SelectObject(_dc, m_hFont);
-            const Vec2 resolution = CCore::GetInst()->GetResolution();
-            RECT readyRect = {
-                static_cast<LONG>(resolution.x * 0.1f),
-                static_cast<LONG>(resolution.y * 0.65f),
-                static_cast<LONG>(resolution.x * 0.9f),
-                static_cast<LONG>(resolution.y * 0.73f)
-            };
-            LPCTSTR readyMessage = TEXT("유저의 선택을 기다리는 중...");
-            DrawText(_dc, readyMessage, -1, &readyRect, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
-            SelectObject(_dc, hOld);
-
-            if (m_backButton)
-            {
-                DeleteObject(m_backButton);
-                m_backButton = nullptr;
-            }
+            DrawLobbyLogo(_dc, m_pWaitPlayerLogo, statusRect, waitingLogoOpticalOffsetX);
         }
     }
+    else if (state == SessionState::UdpRegistered && session.IsClientReady())
+    {
+        DrawLobbyLogo(_dc, m_pWaitDecisionLogo, statusRect, waitingLogoOpticalOffsetX);
+    }
 
-    CScene::render(_dc);
+    /*if (state == SessionState::UdpRegistered)
+    {
+        RECT readyRect = statusRect;
+        const HFONT oldFont = static_cast<HFONT>(SelectObject(_dc, m_hFont));
+        const wchar_t* readyText = session.IsClientReady() ? L"준비 완료" : L"준비 안 됨";
+        DrawText(_dc, readyText, -1, &readyRect, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+        SelectObject(_dc, oldFont);
+    }*/
+    /*
+    if (session.IsHost())
+    {
+        if (state == SessionState::Loading)
+            DrawLobbyLogo(_dc, m_pEnterPlayerLogo, statusRect);
+        else if (state == SessionState::Listening || state == SessionState::AwaitingJoin ||
+            state == SessionState::AwaitingUdpRegister)
+            DrawLobbyLogo(_dc, m_pWaitPlayerLogo, statusRect, waitingLogoOpticalOffsetX);
+    }
+    else if (state == SessionState::Starting || state == SessionState::AwaitingAccept ||
+        state == SessionState::AwaitingUdpAck)
+    {
+        DrawLobbyLogo(_dc, m_pWaitDecisionLogo, statusRect, waitingLogoOpticalOffsetX);
+    }
+    */
 }
 
 void CScene_Lobby::Exit()
@@ -420,10 +565,10 @@ void CScene_Lobby::GetRoomCodeInput(WPARAM character)
         (character >= L'0' && character <= L'9') ||
         (character >= L'A' && character <= L'F');
 
-    const bool separator = character == L'-' && inputRoomCode.size() == 4;
+    /*const bool separator = character == L'-' && inputRoomCode.size() == 4;
     const bool hasSeparator = inputRoomCode.find(L'-') != std::wstring::npos;
-    const std::size_t maxLength = hasSeparator || separator ? 9 : 8;
+    const std::size_t maxLength = hasSeparator || separator ? 9 : 8;*/
 
-    if ((hexDigit || separator) && inputRoomCode.size() < maxLength)
+    if (hexDigit && inputRoomCode.size() < 4)
         inputRoomCode.push_back(static_cast<wchar_t>(character));
 }

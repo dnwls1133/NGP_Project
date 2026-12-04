@@ -1,4 +1,5 @@
-﻿#include <cstdint>
+﻿#include <chrono>
+#include <cstdint>
 #include <iostream>
 #include <string_view>
 
@@ -801,6 +802,1118 @@ namespace
                 counters);
         }
     }
+    void RunHostSim1120Suite(TestCounters& counters)
+    {
+        using namespace host;
+        using namespace protocol;
+        // 1. 동시 공격·획득 입력 순서를 바꿔도({P0, P1} vs {P1, P0}) 계약에 맞는 동일한 확정 HP/사망/획득/점수 결과 확인
+        {
+            CaptureSink sinkA;
+            HostSimEngine engineA{ 1000 };
+            engineA.RequestSpawn(NetObjectKind::PLAYER, 1, 0, FixedVec2{ 10'000, 30'000 }, {}, 3, 10);
+            engineA.RequestSpawn(NetObjectKind::PLAYER, 1, 1, FixedVec2{ 20'000, 30'000 }, {}, 3, 10);
+            const ObjectId monA = engineA.RequestSpawn(NetObjectKind::MONSTER, 1, INVALID_PLAYER_SLOT, FixedVec2{ 15'000, 20'000 }, {}, 10, 1);
+            const ObjectId proj0A = engineA.RequestSpawn(NetObjectKind::PROJ_PLAYER, 1, 0, FixedVec2{ 15'000, 20'000 }, {}, 1, 10);
+            const ObjectId proj1A = engineA.RequestSpawn(NetObjectKind::PROJ_PLAYER, 1, 1, FixedVec2{ 15'000, 20'000 }, {}, 1, 10);
+            const ObjectId itemA = engineA.RequestSpawn(NetObjectKind::ITEM, 1, INVALID_PLAYER_SLOT, FixedVec2{ 15'000, 30'000 }, {}, 1, 0);
+            engineA.FlushLifecycleAtTickEnd(sinkA);
+            CaptureSink sinkB;
+            HostSimEngine engineB{ 1000 };
+            engineB.RequestSpawn(NetObjectKind::PLAYER, 1, 0, FixedVec2{ 10'000, 30'000 }, {}, 3, 10);
+            engineB.RequestSpawn(NetObjectKind::PLAYER, 1, 1, FixedVec2{ 20'000, 30'000 }, {}, 3, 10);
+            const ObjectId monB = engineB.RequestSpawn(NetObjectKind::MONSTER, 1, INVALID_PLAYER_SLOT, FixedVec2{ 15'000, 20'000 }, {}, 10, 1);
+            const ObjectId proj0B = engineB.RequestSpawn(NetObjectKind::PROJ_PLAYER, 1, 0, FixedVec2{ 15'000, 20'000 }, {}, 1, 10);
+            const ObjectId proj1B = engineB.RequestSpawn(NetObjectKind::PROJ_PLAYER, 1, 1, FixedVec2{ 15'000, 20'000 }, {}, 1, 10);
+            const ObjectId itemB = engineB.RequestSpawn(NetObjectKind::ITEM, 1, INVALID_PLAYER_SLOT, FixedVec2{ 15'000, 30'000 }, {}, 1, 0);
+            engineB.FlushLifecycleAtTickEnd(sinkB);
+            // 동시 치명타 공격 및 동시 아이템 접촉 순서를 정방향({P0, P1})과 역방향({P1, P0})으로 각각 주입
+            const std::size_t hitsA = engineA.ResolveSimultaneousProjectileHits(monA, { proj0A, proj1A }, sinkA);
+            const std::size_t hitsB = engineB.ResolveSimultaneousProjectileHits(monB, { proj1B, proj0B }, sinkB);
+            const PlayerSlot pickA = engineA.ResolveItemPickup(itemA, { 0, 1 }, sinkA);
+            const PlayerSlot pickB = engineB.ResolveItemPickup(itemB, { 1, 0 }, sinkB);
+            PlayerSlot killerA = INVALID_PLAYER_SLOT;
+            PlayerSlot killerB = INVALID_PLAYER_SLOT;
+            for (const auto& e : sinkA.GetCapturedMessages())
+                if (const auto* ce = std::get_if<CombatEventPayload>(&e.message.payload))
+                    if (ce->kind == CombatEventKind::ENTITY_DIED) killerA = ce->instigatorPlayerId;
+            for (const auto& e : sinkB.GetCapturedMessages())
+                if (const auto* ce = std::get_if<CombatEventPayload>(&e.message.payload))
+                    if (ce->kind == CombatEventKind::ENTITY_DIED) killerB = ce->instigatorPlayerId;
+            Check(hitsA == 1 && hitsB == 1
+                && killerA == 0 && killerB == 0
+                && pickA == 0 && pickB == 0
+                && engineA.GetTeamScore() == 250 && engineB.GetTeamScore() == 250,
+                "HostSim1120: Reversing simultaneous attack and pickup input order produces identical killer, pickup winner, and score",
+                counters);
+        }
+        // 2. 이전 씬 지연 이벤트(대기 중인 생성·삭제)가 씬 전환 이후 새 씬 객체에 적용되지 않음 확인
+        {
+            CaptureSink sink;
+            HostSimEngine engine{ 1000 };
+            const ObjectId oldP0 = engine.RequestSpawn(NetObjectKind::PLAYER, 1, 0, FixedVec2{ 10'000, 30'000 });
+            engine.FlushLifecycleAtTickEnd(sink);
+            // 이전 씬에서 지연 생성(미사일)과 지연 삭제(oldP0)가 대기열에 들어간 직후 씬 전환 발생
+            const ObjectId stalePendingMissile = engine.RequestSpawn(NetObjectKind::PROJ_PLAYER, 1, 0, FixedVec2{ 10'000, 25'000 });
+            engine.RequestDestroy(oldP0, DespawnReason::STAGE_END);
+            engine.TransitionScene();
+            // 새 씬에서 P0 생성 후 틱 종료 플러시 실행 -> 이전 씬의 지연 미사일이나 삭제가 섞이지 않고 새 P0만 존재해야 함
+            const ObjectId newP0 = engine.RequestSpawn(NetObjectKind::PLAYER, 1, 0, FixedVec2{ 12'000, 30'000 });
+            engine.FlushLifecycleAtTickEnd(sink);
+            Check(newP0 > stalePendingMissile
+                && engine.GetActiveObjects().size() == 1
+                && engine.FindObjectById(newP0) != nullptr
+                && engine.FindObjectById(stalePendingMissile) == nullptr
+                && engine.FindObjectById(oldP0) == nullptr,
+                "HostSim1120: Delayed spawn/despawn events from previous scene are discarded on scene transition and never affect new scene objects",
+                counters);
+        }
+    }
+
+    void RunHostSim1121Suite(TestCounters& counters)
+    {
+        using namespace host;
+        using namespace protocol;
+
+        // 1. 3주차 공동 일반 전투 통합: 적 HP·제거·아이템 단일 획득자·팀 점수·스냅샷 권위 상태 일치 확인
+        {
+            InputScript script;
+            CaptureSink sink;
+            HostSimEngine engine{ 1000 };
+
+            const ObjectId p0Id = engine.RequestSpawn(NetObjectKind::PLAYER, 1, 0, FixedVec2{ 10'000, 30'000 }, {}, 3, 6);
+            const ObjectId p1Id = engine.RequestSpawn(NetObjectKind::PLAYER, 1, 1, FixedVec2{ 20'000, 30'000 }, {}, 3, 4);
+            const ObjectId monId = engine.RequestSpawn(NetObjectKind::MONSTER, 2, INVALID_PLAYER_SLOT, FixedVec2{ 15'000, 20'000 }, {}, 10, 1);
+            const ObjectId proj0 = engine.RequestSpawn(NetObjectKind::PROJ_PLAYER, 1, 0, FixedVec2{ 15'000, 20'000 }, {}, 1, 6);
+            const ObjectId proj1 = engine.RequestSpawn(NetObjectKind::PROJ_PLAYER, 1, 1, FixedVec2{ 15'000, 20'000 }, {}, 1, 4);
+            const ObjectId itemId = engine.RequestSpawn(NetObjectKind::ITEM, 1, INVALID_PLAYER_SLOT, FixedVec2{ 15'000, 30'000 }, {}, 1, 0);
+            engine.FlushLifecycleAtTickEnd(sink);
+
+            // 동시 피격(6 + 4 = 10 -> HP 0, 사망 +500점) 및 동시 아이템 접촉(동률 -> P0 레벨 2, P1 레벨 1 유지)
+            const std::size_t hitCount = engine.ResolveSimultaneousProjectileHits(monId, { proj1, proj0 }, sink);
+            const PlayerSlot itemWinner = engine.ResolveItemPickup(itemId, { 1, 0 }, sink);
+
+            // 3틱(50ms) 진행 -> 틱 종료 시 죽은 몬스터/탄환/아이템 제거(DESPAWN) 및 20Hz 스냅샷 발행
+            engine.StepFrame(50'000, script, sink);
+
+            bool snapshotHasOnlyPlayers = false;
+            if (!sink.GetCapturedBatches().empty())
+            {
+                const auto& lastMsg = sink.GetCapturedBatches().back().parts.front();
+                if (const auto* snap = std::get_if<StateSnapshotPayload>(&lastMsg.payload))
+                {
+                    snapshotHasOnlyPlayers = (snap->objects.size() == 2)
+                        && (engine.FindObjectById(monId) == nullptr)
+                        && (engine.FindObjectById(itemId) == nullptr);
+                }
+            }
+
+            Check(hitCount == 2
+                && itemWinner == 0
+                && engine.GetTeamScore() == 500
+                && engine.FindObjectById(p0Id)->subType == 2
+                && engine.FindObjectById(p1Id)->subType == 1
+                && snapshotHasOnlyPlayers,
+                "HostSim1121: Authoritative combat state matches across enemy HP/despawn, single item winner, team score, and snapshot",
+                counters);
+        }
+    }
+
+    void RunHostSim1122Suite(TestCounters& counters)
+    {
+        using namespace host;
+        using namespace protocol;
+        // 1. 보스 등장 틱 경계(7799 미등장 / 7800 1회 등장) 및 HP 경계(4001 유지 / 4000에서 MBOSS0->MBOSS1 1회 전환)
+        {
+            InputScript script;
+            CaptureSink sink;
+            HostSimEngine engine{ 1000 };
+            const ObjectId beforeTick = engine.TrySpawnScheduledBoss(BOSS_SPAWN_TICK - 1);
+            const ObjectId bossId = engine.TrySpawnScheduledBoss(BOSS_SPAWN_TICK);
+            const ObjectId dupBoss = engine.TrySpawnScheduledBoss(BOSS_SPAWN_TICK + 1);
+            engine.FlushLifecycleAtTickEnd(sink);
+            // 30틱(500ms) 진행 -> IDLE(0) -> MBOSS0(10)
+            for (int i = 0; i < 6; ++i)
+                engine.StepFrame(83'334, script, sink);
+            const std::uint8_t stateAtStart = engine.FindObjectById(bossId)->fsmState;
+            // HP 4001: 경계 직전 -> 전환 안 됨
+            engine.SetObjectHp(bossId, BOSS_PHASE2_HP_THRESHOLD + 1);
+            const bool transAt4001 = engine.EvaluateBossFsmTransition(bossId);
+            // HP 4000: 정확한 경계 -> MBOSS1(11) 1회 전환, 재호출 시 중복 전환 없음
+            engine.SetObjectHp(bossId, BOSS_PHASE2_HP_THRESHOLD);
+            const bool transAt4000First = engine.EvaluateBossFsmTransition(bossId);
+            const bool transAt4000Dup = engine.EvaluateBossFsmTransition(bossId);
+            Check(beforeTick == 0 && bossId != 0 && dupBoss == 0
+                && stateAtStart == 10
+                && !transAt4001
+                && transAt4000First && !transAt4000Dup
+                && engine.FindObjectById(bossId)->fsmState == 11,
+                "HostSim1122: Spawns boss once at tick 7800 and transitions MBOSS0->MBOSS1 once at HP<=4000 boundary",
+                counters);
+        }
+        // 2. 보스 생존 타깃 정책: 가까운 생존자 우선, 동률 P0, 전원 사망 시 발사 안전 생략
+        {
+            CaptureSink sink;
+            HostSimEngine engine{ 1000 };
+            const ObjectId p0Id = engine.RequestSpawn(NetObjectKind::PLAYER, 1, 0, FixedVec2{ 10'000, 30'000 }, {}, 3, 2);
+            const ObjectId p1Id = engine.RequestSpawn(NetObjectKind::PLAYER, 1, 1, FixedVec2{ 20'000, 30'000 }, {}, 3, 2);
+            const ObjectId bossId = engine.TrySpawnScheduledBoss(BOSS_SPAWN_TICK);
+            engine.FlushLifecycleAtTickEnd(sink);
+            const PlayerSlot nearP1 = engine.SelectNearestAlivePlayerId(FixedVec2{ 19'000, 10'000 });
+            const PlayerSlot tieP0 = engine.SelectNearestAlivePlayerId(FixedVec2{ 15'000, 10'000 });
+            engine.SetObjectHp(p0Id, 0);
+            engine.SetObjectHp(p1Id, 0);
+            const ObjectId skippedFire = engine.TryFireEnemyAimedProjectile(bossId);
+            Check(nearP1 == 1 && tieP0 == 0 && skippedFire == 0,
+                "HostSim1122: Boss target policy selects nearest alive player, breaks ties to P0, and skips firing when all dead",
+                counters);
+        }
+    }
+    void RunHostSim1123Suite(TestCounters& counters)
+    {
+        using namespace host;
+        using namespace protocol;
+        // 1. CHostWorldSync 분할기: 0/1/36/37/9181(255조각 초과) 실제 Encode 크기(<=1,200B), 단독 Decode, 다중 조각 미전송 교체 확인
+        {
+            auto makeRecords = [](std::size_t n) {
+                std::vector<ObjectStateRecord> recs;
+                recs.reserve(n);
+                for (std::size_t i = 0; i < n; ++i)
+                {
+                    ObjectStateRecord r{};
+                    r.objectId = static_cast<ObjectId>(i + 1);
+                    r.kind = NetObjectKind::MONSTER;
+                    r.subType = 1;
+                    r.alive = 1;
+                    r.hp = 100;
+                    r.maxHp = 100;
+                    recs.push_back(r);
+                }
+                return recs;
+                };
+            std::uint32_t seq = 1;
+            net::SnapshotBatch b0{}, b1{}, b36{}, b37{}, bOver{};
+            const auto r0 = CHostWorldSync::BuildSnapshotBatch(1000, 10, seq, makeRecords(0), b0);
+            const auto r1 = CHostWorldSync::BuildSnapshotBatch(1000, 11, seq, makeRecords(1), b1);
+            const auto r36 = CHostWorldSync::BuildSnapshotBatch(1000, 12, seq, makeRecords(36), b36);
+            const auto r37 = CHostWorldSync::BuildSnapshotBatch(1000, 13, seq, makeRecords(37), b37);
+            const auto rOver = CHostWorldSync::BuildSnapshotBatch(
+                1000, 14, seq, makeRecords(MAX_SNAPSHOT_OBJECTS_PER_PACKET * net::MAX_SNAPSHOT_PARTS_PER_BATCH + 1), bOver);
+            std::vector<std::uint8_t> bytes0, bytes1, bytes36, bytes37p0, bytes37p1;
+            const bool encodeOk =
+                (CPacketCodec::Encode(b0.parts[0], bytes0) == CodecError::NONE && bytes0.size() == 40)
+                && (CPacketCodec::Encode(b1.parts[0], bytes1) == CodecError::NONE && bytes1.size() == 72)
+                && (CPacketCodec::Encode(b36.parts[0], bytes36) == CodecError::NONE && bytes36.size() == 1192)
+                && (CPacketCodec::Encode(b37.parts[0], bytes37p0) == CodecError::NONE && bytes37p0.size() == 1192)
+                && (CPacketCodec::Encode(b37.parts[1], bytes37p1) == CodecError::NONE && bytes37p1.size() == 72)
+                && (bytes36.size() <= MAX_UDP_BYTES && bytes37p0.size() <= MAX_UDP_BYTES);
+            // 타 조각(part 0) 없이 part 1 단독 Decode 해석 가능 확인
+            Message decodedPart1{};
+            const bool standaloneDecodeOk =
+                (CPacketCodec::Decode(bytes37p1, decodedPart1) == CodecError::NONE)
+                && (std::get<StateSnapshotPayload>(decodedPart1.payload).partIndex == 1)
+                && (std::get<StateSnapshotPayload>(decodedPart1.payload).objects.size() == 1)
+                && (std::get<StateSnapshotPayload>(decodedPart1.payload).objects[0].objectId == 37);
+            // 다중 조각 배치 미전송 교체 확인 (틱 13 -> 틱 15 교체 시 혼합 없음)
+            net::FakeSendSink sink;
+            net::SnapshotBatch b37Next{};
+            CHostWorldSync::BuildSnapshotBatch(1000, 15, seq, makeRecords(37), b37Next);
+            const auto q1 = sink.EnqueueSnapshotBatch(b37);
+            const auto q2 = sink.EnqueueSnapshotBatch(b37Next);
+            const auto taken = sink.TakePendingBatchForSend();
+            const bool replaceOk =
+                (q1 == net::SendResult::Queued)
+                && (q2 == net::SendResult::ReplacedPending)
+                && taken.has_value()
+                && (taken->parts.size() == 2)
+                && (taken->parts[0].header.hostTick == 15 && taken->parts[1].header.hostTick == 15);
+            Check(r0 == net::SendResult::Queued && b0.parts.size() == 1
+                && r1 == net::SendResult::Queued && b1.parts.size() == 1
+                && r36 == net::SendResult::Queued && b36.parts.size() == 1
+                && r37 == net::SendResult::Queued && b37.parts.size() == 2
+                && rOver == net::SendResult::TooLarge
+                && encodeOk && standaloneDecodeOk && replaceOk,
+                "HostSim1123: Splits 0/1/36/37/overflow snapshots <=1200B, decodes parts independently, and replaces pending multi-part batch",
+                counters);
+        }
+        // 2. 특수 탄환(가속 patternType=2 30틱 x1.5 / 감속 patternType=3 42틱 /2) 속도·패턴 스냅샷 보존 확인
+        {
+            InputScript script;
+            CaptureSink sink;
+            HostSimEngine engine{ 1000 };
+            const ObjectId accelId = engine.RequestSpawn(
+                NetObjectKind::PROJ_MONSTER, 2, INVALID_PLAYER_SLOT,
+                FixedVec2{ 10'000, 10'000 }, FixedVec2{ 0, 40'000 }, 1, 1, 2);
+            const ObjectId decelId = engine.RequestSpawn(
+                NetObjectKind::PROJ_MONSTER, 3, INVALID_PLAYER_SLOT,
+                FixedVec2{ 20'000, 10'000 }, FixedVec2{ 0, 40'000 }, 1, 1, 3);
+            engine.FlushLifecycleAtTickEnd(sink);
+            // 30틱(500ms) 진행 -> 가속 탄환만 40,000 -> 60,000 전환
+            for (int i = 0; i < 6; ++i)
+                engine.StepFrame(83'334, script, sink);
+            const bool at30Ok =
+                (engine.FindObjectById(accelId)->vel.y == 60'000)
+                && (engine.FindObjectById(decelId)->vel.y == 40'000);
+            // +12틱(총 42틱 = 700ms) 진행 -> 감속 탄환 40,000 -> 20,000 전환 및 42틱 스냅샷 반영
+            engine.StepFrame(83'334, script, sink);
+            engine.StepFrame(83'334, script, sink);
+            engine.StepFrame(33'334, script, sink);
+            bool snapOk = false;
+            if (!sink.GetCapturedBatches().empty())
+            {
+                const auto& snap = std::get<StateSnapshotPayload>(sink.GetCapturedBatches().back().parts[0].payload);
+                std::int32_t accelVelY = 0, decelVelY = 0;
+                std::uint8_t accelState = 0, decelState = 0;
+                for (const auto& rec : snap.objects)
+                {
+                    if (rec.objectId == accelId) { accelVelY = rec.vel.y; accelState = rec.fsmState; }
+                    if (rec.objectId == decelId) { decelVelY = rec.vel.y; decelState = rec.fsmState; }
+                }
+                snapOk = (snap.snapshotTick == 42)
+                    && (accelVelY == 60'000 && accelState == 2)
+                    && (decelVelY == 20'000 && decelState == 3);
+            }
+            Check(at30Ok && snapOk,
+                "HostSim1123: Preserves special projectile patternType and tick-based accel/decel velocity in snapshot",
+                counters);
+        }
+    }
+
+    void RunHostSim1124Suite(TestCounters& counters)
+    {
+        using namespace host;
+        using namespace protocol;
+
+        // 1. 무적/재등장(fsmState=1), 개인 전투 불능(hp=0, 이동/발사 제외, P1 생존 계속), 객체 삭제(RequestDestroy) 구분
+        {
+            InputScript script;
+            CaptureSink sink;
+            HostSimEngine engine{ 1000 };
+
+            const ObjectId p0Id = engine.RequestSpawn(NetObjectKind::PLAYER, 1, 0, FixedVec2{ 10'000, 30'000 }, {}, 2, 2);
+            const ObjectId p1Id = engine.RequestSpawn(NetObjectKind::PLAYER, 1, 1, FixedVec2{ 20'000, 30'000 }, {}, 2, 2);
+            engine.FlushLifecycleAtTickEnd(sink);
+
+            // P0 피격 (HP 2->1): 재등장 무적(fsmState=1) 진입, 무적 중 추가 피격 무시, 120틱 후 무적 해제
+            const bool firstHit = engine.ApplyDamageToPlayer(0, 1);
+            const bool ignoredDuringInv = !engine.ApplyDamageToPlayer(0, 1);
+            const std::uint8_t stateInv = engine.FindObjectById(p0Id)->fsmState;
+            for (int i = 0; i < 24; ++i)
+                engine.StepFrame(83'334, script, sink); // 24 * 5 = 120틱 (2초)
+            const std::uint8_t stateAfterInv = engine.FindObjectById(p0Id)->fsmState;
+
+            // P0 치명타 (HP 1->0): 개인 전투 불능(alive=0, 객체는 유지), P1 생존으로 게임 계속(!AreAllPlayersDead)
+            const bool lethalHit = engine.ApplyDamageToPlayer(0, 1);
+            const bool continuesWithP1 = !engine.AreAllPlayersDead() && (engine.FindObjectById(p0Id) != nullptr);
+
+            // P0 이동/발사 입력을 넣어도 위치 고정 및 탄환 미생성 확인
+            const FixedVec2 deadPosBefore = engine.FindObjectById(p0Id)->pos;
+            script.ScheduleInput(121, 0, MoveBit::RIGHT, 1, 1, 2000);
+            for (int i = 0; i < 3; ++i)
+                engine.StepFrame(83'334, script, sink); // 15틱 진행
+            bool deadNoMoveNoFire = (engine.FindObjectById(p0Id)->pos == deadPosBefore);
+            for (const auto& obj : engine.GetActiveObjects())
+            {
+                if (obj.kind == NetObjectKind::PROJ_PLAYER && obj.ownerPlayerId == 0)
+                    deadNoMoveNoFire = false;
+            }
+
+            // P1도 사망 시 전원 사망, 객체 삭제 요청 후에는 FindObjectById == nullptr
+            engine.ApplyDamageToPlayer(1, 2);
+            const bool allDead = engine.AreAllPlayersDead();
+            engine.RequestDestroy(p0Id, DespawnReason::STAGE_END);
+            engine.FlushLifecycleAtTickEnd(sink);
+
+            Check(firstHit && ignoredDuringInv && stateInv == 1 && stateAfterInv == 0
+                && lethalHit && continuesWithP1 && deadNoMoveNoFire
+                && allDead && engine.FindObjectById(p0Id) == nullptr && p1Id != 0,
+                "HostSim1124: Distinguishes respawn invincibility, combat-disabled player, and object destruction while continuing if P1 lives",
+                counters);
+        }
+
+        // 2. 사망자 조준·아이템 획득 대상 제외 확인 (P0 사망·P1 생존 시 P1만 조준/획득)
+        {
+            CaptureSink sink;
+            HostSimEngine engine{ 1000 };
+
+            const ObjectId p0Id = engine.RequestSpawn(NetObjectKind::PLAYER, 1, 0, FixedVec2{ 10'000, 30'000 }, {}, 1, 2);
+            const ObjectId p1Id = engine.RequestSpawn(NetObjectKind::PLAYER, 1, 1, FixedVec2{ 30'000, 30'000 }, {}, 1, 2);
+            const ObjectId monId = engine.RequestSpawn(NetObjectKind::MONSTER, 1, INVALID_PLAYER_SLOT, FixedVec2{ 10'100, 29'000 }, {}, 50, 1);
+            const ObjectId itemId = engine.RequestSpawn(NetObjectKind::ITEM, 1, INVALID_PLAYER_SLOT, FixedVec2{ 10'100, 30'000 }, {}, 1, 0);
+            engine.FlushLifecycleAtTickEnd(sink);
+
+            // P0 사망 -> 적/아이템 바로 옆에 P0가 있어도 조준·획득 모두 P1 선택
+            engine.ApplyDamageToPlayer(0, 1);
+            const PlayerSlot aimedSlot = engine.SelectNearestAlivePlayerId(FixedVec2{ 10'100, 29'000 });
+            const ObjectId firedProj = engine.TryFireEnemyAimedProjectile(monId);
+            const PlayerSlot itemWinner = engine.ResolveItemPickup(itemId, { 0, 1 }, sink);
+
+            Check(aimedSlot == 1 && firedProj != 0 && itemWinner == 1
+                && engine.FindObjectById(p0Id)->subType == 1
+                && engine.FindObjectById(p1Id)->subType == 2,
+                "HostSim1124: Excludes combat-disabled P0 from enemy aiming and item pickup",
+                counters);
+        }
+    }
+
+    void RunHostSim1125Suite(TestCounters& counters)
+    {
+        using namespace host;
+        using namespace protocol;
+
+        // 1. 동일 틱 보스 사망 + 전원 사망: 콜백 순서({보스->전원} vs {전원->보스})와 무관하게 틱 종료 후 VICTORY 확정
+        {
+            auto runSameTick = [](bool bossFirst) {
+                InputScript script;
+                CaptureSink sink;
+                HostSimEngine engine{ 1000 };
+
+                engine.RequestSpawn(NetObjectKind::PLAYER, 1, 0, FixedVec2{ 10'000, 30'000 }, {}, 1, 100);
+                engine.RequestSpawn(NetObjectKind::PLAYER, 1, 1, FixedVec2{ 20'000, 30'000 }, {}, 1, 100);
+                const ObjectId bossId = engine.RequestSpawn(NetObjectKind::MONSTER, MONSTER_SUBTYPE_BOSS, INVALID_PLAYER_SLOT, FixedVec2{ 15'000, 10'000 }, {}, 100, 1);
+                const ObjectId projId = engine.RequestSpawn(NetObjectKind::PROJ_PLAYER, 1, 0, FixedVec2{ 15'000, 10'000 }, {}, 1, 100);
+                engine.FlushLifecycleAtTickEnd(sink);
+
+                if (bossFirst)
+                {
+                    engine.ApplyProjectileHit(projId, bossId, sink);
+                    engine.ApplyDamageToPlayer(0, 1);
+                    engine.ApplyDamageToPlayer(1, 1);
+                }
+                else
+                {
+                    engine.ApplyDamageToPlayer(0, 1);
+                    engine.ApplyDamageToPlayer(1, 1);
+                    engine.ApplyProjectileHit(projId, bossId, sink);
+                }
+
+                // 개별 충돌 콜백 직후(틱 종료 전)에는 결과가 먼저 확정되지 않아야 함
+                const bool deferredBeforeTickEnd = !engine.GetTeamOutcome().has_value();
+
+                // 1틱 종료 후 집계 -> VICTORY 우선 확정
+                engine.StepFrame(16'667, script, sink);
+                return deferredBeforeTickEnd
+                    && engine.GetTeamOutcome().has_value()
+                    && (*engine.GetTeamOutcome() == MatchOutcome::VICTORY);
+                };
+
+            Check(runSameTick(true) && runSameTick(false),
+                "HostSim1125: Same-tick boss death + all players dead resolves to VICTORY at tick-end regardless of callback order",
+                counters);
+        }
+
+        // 2. 보스 생존 중 1명 사망이면 계속(nullopt), 전원 사망이면 틱 종료 후 DEFEAT 확정
+        {
+            InputScript script;
+            CaptureSink sink;
+            HostSimEngine engine{ 1000 };
+
+            engine.RequestSpawn(NetObjectKind::PLAYER, 1, 0, FixedVec2{ 10'000, 30'000 }, {}, 1, 2);
+            engine.RequestSpawn(NetObjectKind::PLAYER, 1, 1, FixedVec2{ 20'000, 30'000 }, {}, 1, 2);
+            engine.RequestSpawn(NetObjectKind::MONSTER, MONSTER_SUBTYPE_BOSS, INVALID_PLAYER_SLOT, FixedVec2{ 15'000, 10'000 }, {}, 100, 1);
+            engine.FlushLifecycleAtTickEnd(sink);
+
+            // P0만 사망 -> 틱 종료 후에도 미확정(계속 진행)
+            engine.ApplyDamageToPlayer(0, 1);
+            engine.StepFrame(16'667, script, sink);
+            const bool stillRunning = !engine.GetTeamOutcome().has_value();
+
+            // P1도 사망 -> 콜백 직후 미확정, 틱 종료 후 DEFEAT 확정
+            engine.ApplyDamageToPlayer(1, 1);
+            const bool deferred = !engine.GetTeamOutcome().has_value();
+            engine.StepFrame(16'667, script, sink);
+            const bool defeatConfirmed = engine.GetTeamOutcome().has_value()
+                && (*engine.GetTeamOutcome() == MatchOutcome::DEFEAT);
+
+            Check(stillRunning && deferred && defeatConfirmed,
+                "HostSim1125: Continues while one player lives and confirms DEFEAT at tick-end when all players die",
+                counters);
+        }
+    }
+
+    void RunHostSim1126Suite(TestCounters& counters)
+    {
+        using namespace host;
+        using namespace protocol;
+
+        // 1. 승리 조건이 연속 5틱 이상 유지되어도 RESULT(VICTORY) 이벤트·팀 점수가 정확히 1회만 발행됨 확인
+        {
+            InputScript script;
+            CaptureSink sink;
+            HostSimEngine engine{ 1000 };
+
+            engine.RequestSpawn(NetObjectKind::PLAYER, 1, 0, FixedVec2{ 10'000, 30'000 }, {}, 3, 100);
+            engine.RequestSpawn(NetObjectKind::PLAYER, 1, 1, FixedVec2{ 20'000, 30'000 }, {}, 3, 100);
+            const ObjectId bossId = engine.RequestSpawn(NetObjectKind::MONSTER, MONSTER_SUBTYPE_BOSS, INVALID_PLAYER_SLOT, FixedVec2{ 15'000, 10'000 }, {}, 100, 1);
+            const ObjectId projId = engine.RequestSpawn(NetObjectKind::PROJ_PLAYER, 1, 0, FixedVec2{ 15'000, 10'000 }, {}, 1, 100);
+            engine.FlushLifecycleAtTickEnd(sink);
+
+            engine.ApplyProjectileHit(projId, bossId, sink); // 보스 처치 -> 팀 점수 +1500
+            // 연속 5틱 진행 (같은 승리 조건 유지)
+            engine.StepFrame(83'334, script, sink);
+
+            int resultCount = 0;
+            ResultPayload lastResult{};
+            for (const auto& entry : sink.GetCapturedMessages())
+            {
+                if (entry.channel == net::Channel::Tcp
+                    && entry.message.header.type == MessageType::RESULT)
+                {
+                    ++resultCount;
+                    lastResult = std::get<ResultPayload>(entry.message.payload);
+                }
+            }
+
+            Check(resultCount == 1
+                && lastResult.eventId != 0
+                && lastResult.outcome == MatchOutcome::VICTORY
+                && lastResult.finalTeamScore == engine.GetTeamScore()
+                && lastResult.finalTeamScore == 1500,
+                "HostSim1126: Emits RESULT(VICTORY) with finalTeamScore exactly once across consecutive ticks",
+                counters);
+        }
+
+        // 2. 패배 조건이 연속 5틱 이상 유지되어도 RESULT(DEFEAT) 이벤트가 정확히 1회만 발행됨 확인
+        {
+            InputScript script;
+            CaptureSink sink;
+            HostSimEngine engine{ 1000 };
+
+            engine.RequestSpawn(NetObjectKind::PLAYER, 1, 0, FixedVec2{ 10'000, 30'000 }, {}, 1, 2);
+            engine.RequestSpawn(NetObjectKind::PLAYER, 1, 1, FixedVec2{ 20'000, 30'000 }, {}, 1, 2);
+            engine.FlushLifecycleAtTickEnd(sink);
+
+            engine.ApplyDamageToPlayer(0, 1);
+            engine.ApplyDamageToPlayer(1, 1);
+            engine.StepFrame(83'334, script, sink); // 연속 5틱 진행
+
+            int resultCount = 0;
+            ResultPayload lastResult{};
+            for (const auto& entry : sink.GetCapturedMessages())
+            {
+                if (entry.channel == net::Channel::Tcp
+                    && entry.message.header.type == MessageType::RESULT)
+                {
+                    ++resultCount;
+                    lastResult = std::get<ResultPayload>(entry.message.payload);
+                }
+            }
+
+            Check(resultCount == 1
+                && lastResult.eventId != 0
+                && lastResult.outcome == MatchOutcome::DEFEAT
+                && lastResult.finalTeamScore == engine.GetTeamScore(),
+                "HostSim1126: Emits RESULT(DEFEAT) exactly once across consecutive ticks",
+                counters);
+        }
+    }
+
+    void RunHostSim1127Suite(TestCounters& counters)
+    {
+        using namespace host;
+        using namespace protocol;
+
+        // 1. 생성 -> render(수명 불변) -> 삭제 -> 씬 종료 회귀: 그룹·슬롯·ObjectId 표·대기 이벤트 잔존 없음 확인
+        {
+            InputScript script;
+            CaptureSink sink;
+            HostSimEngine engine{ 1000 };
+
+            const ObjectId p0Id = engine.RequestSpawn(NetObjectKind::PLAYER, 1, 0, FixedVec2{ 10'000, 30'000 }, {}, 3, 2);
+            const ObjectId p1Id = engine.RequestSpawn(NetObjectKind::PLAYER, 1, 1, FixedVec2{ 20'000, 30'000 }, {}, 3, 2);
+            const ObjectId monId = engine.RequestSpawn(NetObjectKind::MONSTER, 1, INVALID_PLAYER_SLOT, FixedVec2{ 15'000, 10'000 }, {}, 20, 1);
+            engine.FlushLifecycleAtTickEnd(sink);
+
+            // 삭제 요청 직후 render는 컨테이너 크기를 바꾸지 않고(3 유지) 표시 대상만 제외(2)
+            engine.RequestDestroy(p0Id, DespawnReason::DESTROYED);
+            const bool renderSafe =
+                (engine.RenderPresentationOnly() == 2)
+                && (engine.GetActiveObjects().size() == 3);
+
+            // 틱 종료 경계에서 그룹·슬롯·ObjectId 표가 함께 정리됨
+            engine.FlushLifecycleAtTickEnd(sink);
+            const bool afterDestroyClean =
+                (engine.GetActiveObjects().size() == 2)
+                && (engine.GetPlayerSlotObjectId(0) == 0)
+                && (engine.FindObjectById(p0Id) == nullptr)
+                && (engine.FindObjectById(p1Id) != nullptr)
+                && (engine.FindObjectById(monId) != nullptr);
+
+            // 대기 중인 생성·삭제가 있는 상태에서 씬 종료(TransitionScene) -> 모든 그룹·슬롯·대기 이벤트 정리
+            const ObjectId pendingSpawnId = engine.RequestSpawn(NetObjectKind::ITEM, 1, INVALID_PLAYER_SLOT, FixedVec2{ 15'000, 15'000 });
+            engine.RequestDestroy(monId, DespawnReason::STAGE_END);
+            engine.TransitionScene();
+            engine.FlushLifecycleAtTickEnd(sink);
+
+            const bool afterSceneExitClean =
+                engine.GetActiveObjects().empty()
+                && (engine.GetPlayerSlotObjectId(0) == 0)
+                && (engine.GetPlayerSlotObjectId(1) == 0)
+                && (engine.FindObjectById(p1Id) == nullptr)
+                && (engine.FindObjectById(monId) == nullptr)
+                && (engine.FindObjectById(pendingSpawnId) == nullptr);
+
+            Check(renderSafe && afterDestroyClean && afterSceneExitClean,
+                "HostSim1127: Keeps render mutation-free and clears groups, player slots, ObjectId lookup, and pending events on destroy and scene exit",
+                counters);
+        }
+    }
+
+    void RunHostSim1128Suite(TestCounters& counters)
+    {
+        using namespace host;
+        using namespace protocol;
+
+        // 1. 4주차 통합: 보스 등장 -> 2페이즈 전환 -> 보스 사망+전원 사망 동시 틱 VICTORY & RESULT 1회 -> 종료 후 자원 정리
+        {
+            InputScript script;
+            CaptureSink sink;
+            HostSimEngine engine{ 1000 };
+
+            engine.RequestSpawn(NetObjectKind::PLAYER, 1, 0, FixedVec2{ 10'000, 30'000 }, {}, 1, 4000);
+            engine.RequestSpawn(NetObjectKind::PLAYER, 1, 1, FixedVec2{ 20'000, 30'000 }, {}, 1, 4000);
+            const ObjectId bossId = engine.TrySpawnScheduledBoss(BOSS_SPAWN_TICK);
+            const ObjectId projPhase2 = engine.RequestSpawn(NetObjectKind::PROJ_PLAYER, 1, 0, FixedVec2{ 27'000, -20'000 }, {}, 1, 4000);
+            const ObjectId projFinish = engine.RequestSpawn(NetObjectKind::PROJ_PLAYER, 1, 1, FixedVec2{ 27'000, -20'000 }, {}, 1, 4000);
+            engine.FlushLifecycleAtTickEnd(sink);
+
+            // 30틱 진입 -> IDLE(0) -> MBOSS0(10)
+            for (int i = 0; i < 6; ++i)
+                engine.StepFrame(83'334, script, sink);
+
+            // 첫 타격(4000): HP 8000 -> 4000, MBOSS0 -> MBOSS1 1회 전환
+            engine.ApplyProjectileHit(projPhase2, bossId, sink);
+            const bool phase2Ok = engine.EvaluateBossFsmTransition(bossId);
+
+            // 동시 틱: 플레이어 전원 사망 + 보스 처치 -> 틱 종료 집계에서 VICTORY 우선 & RESULT 1회 발행
+            engine.ApplyDamageToPlayer(0, 1);
+            engine.ApplyDamageToPlayer(1, 1);
+            engine.ApplyProjectileHit(projFinish, bossId, sink);
+            engine.StepFrame(83'334, script, sink); // 연속 5틱 진행
+
+            int resultCount = 0;
+            ResultPayload confirmed{};
+            for (const auto& entry : sink.GetCapturedMessages())
+            {
+                if (entry.channel == net::Channel::Tcp && entry.message.header.type == MessageType::RESULT)
+                {
+                    ++resultCount;
+                    confirmed = std::get<ResultPayload>(entry.message.payload);
+                }
+            }
+
+            // 종료 후 씬·세션 자원 정리 및 Stop 이후 송신 차단(NotRunning) 확인
+            engine.TransitionScene();
+            sink.GetInnerFakeSink().Stop();
+            const bool stoppedBlocksSend =
+                (sink.GetInnerFakeSink().EnqueueSend(net::Channel::Tcp, Message{}) == net::SendResult::NotRunning);
+
+            Check(bossId != 0 && phase2Ok
+                && resultCount == 1
+                && confirmed.outcome == MatchOutcome::VICTORY
+                && confirmed.finalTeamScore == 1500
+                && engine.GetActiveObjects().empty()
+                && !engine.GetTeamOutcome().has_value()
+                && stoppedBlocksSend,
+                "HostSim1128: Integrates boss spawn/phase2, same-tick VICTORY RESULT once, and post-exit session/scene cleanup",
+                counters);
+        }
+    }
+
+    void RunHostSim1129Suite(TestCounters& counters)
+    {
+        using namespace host;
+        using namespace protocol;
+
+        // 1. 기준 호스트 입력 기록(외부 수신 시각 포함)을 지연/저FPS 환경에서 틱별 재생해도 권위 상태가 100% 일치함 확인
+        {
+            // (a) 기준 실행: 60FPS(16.67ms x 18프레임, externalRenderFdt = 0.016f)
+            InputScript refScript;
+            CaptureSink refSink;
+            HostSimEngine refEngine{ 1000 };
+
+            const ObjectId refP0 = refEngine.RequestSpawn(NetObjectKind::PLAYER, 1, 0, FixedVec2{ 10'000, 50'000 }, {}, 3, 2);
+            const ObjectId refP1 = refEngine.RequestSpawn(NetObjectKind::PLAYER, 1, 1, FixedVec2{ 20'000, 50'000 }, {}, 3, 2);
+            refEngine.FlushLifecycleAtTickEnd(refSink);
+
+            // 지연이 포함된 외부 수신 시각(receivedTimeMs)으로 입력 기록 생성
+            refScript.ScheduleInput(1, 0, MoveBit::RIGHT, 1, 1, 16);
+            refScript.ScheduleInput(1, 1, MoveBit::LEFT, 1, 1, 116);   // +100ms 지연 수신 시각
+            refScript.ScheduleInput(7, 0, MoveBit::UP, 1, 2, 120);
+            refScript.ScheduleInput(10, 1, MoveBit::DOWN, 0, 2, 266);  // +100ms 지연 수신 시각
+
+            for (int i = 0; i < 18; ++i)
+                refEngine.StepFrame(16'667, refScript, refSink, 0.016f);
+
+            const auto& refLog = refEngine.GetAcceptedInputLog();
+
+            // (b) 재생 실행: 동일 채택 입력 기록을 저FPS/프레임 뭉침(83.33ms x 3 + 50ms x 1 = 18틱, externalRenderFdt = 0.250f)으로 재생
+            InputScript replayScript = InputScript::FromAcceptedLog(refLog);
+            CaptureSink replaySink;
+            HostSimEngine replayEngine{ 1000 };
+
+            const ObjectId repP0 = replayEngine.RequestSpawn(NetObjectKind::PLAYER, 1, 0, FixedVec2{ 10'000, 50'000 }, {}, 3, 2);
+            const ObjectId repP1 = replayEngine.RequestSpawn(NetObjectKind::PLAYER, 1, 1, FixedVec2{ 20'000, 50'000 }, {}, 3, 2);
+            replayEngine.FlushLifecycleAtTickEnd(replaySink);
+
+            replayEngine.StepFrame(83'334, replayScript, replaySink, 0.250f); // 5틱
+            replayEngine.StepFrame(83'334, replayScript, replaySink, 0.250f); // 10틱
+            replayEngine.StepFrame(83'334, replayScript, replaySink, 0.250f); // 15틱
+            replayEngine.StepFrame(50'000, replayScript, replaySink, 0.004f); // 18틱
+
+            const bool logMatches = (refLog.size() == 4)
+                && (replayEngine.GetAcceptedInputLog() == refLog)
+                && (refLog[1].receivedTimeMs == 116)
+                && (refLog[3].receivedTimeMs == 266);
+
+            const bool stateMatches =
+                (refEngine.GetHostTick() == 18 && replayEngine.GetHostTick() == 18)
+                && (refEngine.FindObjectById(refP0)->pos == replayEngine.FindObjectById(repP0)->pos)
+                && (refEngine.FindObjectById(refP1)->pos == replayEngine.FindObjectById(repP1)->pos)
+                && (refEngine.GetActiveObjects().size() == replayEngine.GetActiveObjects().size())
+                && (!refSink.GetCapturedBatches().empty() && !replaySink.GetCapturedBatches().empty())
+                && (std::get<StateSnapshotPayload>(refSink.GetCapturedBatches().back().parts[0].payload)
+                    == std::get<StateSnapshotPayload>(replaySink.GetCapturedBatches().back().parts[0].payload));
+
+            Check(logMatches && stateMatches,
+                "HostSim1129: Replays accepted host input log with external receive timestamps identically across delay and render FPS changes",
+                counters);
+        }
+    }
+
+    void RunHostSim1130Suite(TestCounters& counters)
+    {
+        using namespace host;
+        using namespace protocol;
+
+        // 1. 100ms 지연 + 5% 유실 고정 패턴 -> 단절 -> 오래된/오류 입력 -> 정상 입력 복구
+        {
+            InputScript script;
+            CaptureSink sink;
+            HostSimEngine engine{ 1000 };
+
+            const ObjectId p1Id = engine.RequestSpawn(NetObjectKind::PLAYER, 1, 1, FixedVec2{ 20'000, 50'000 }, {}, 3, 2);
+            engine.FlushLifecycleAtTickEnd(sink);
+
+            // 호스트 틱 t의 시각은 t * 1000 / 60 ms
+            auto arrivalMs = [](std::uint32_t tick) { return static_cast<std::uint64_t>(tick) * 1000 / SIM_TICK_HZ; };
+
+            // 30Hz 입력 90개, 6틱(100ms) 지연, 20번째마다 유실(5%)
+            for (std::uint32_t k = 0; k < 90; ++k)
+            {
+                const std::uint32_t seq = k + 1;
+                if (seq % 20 == 0)
+                    continue;
+                const std::uint32_t arriveTick = 1 + 2 * k + 6;
+                script.ScheduleInput(arriveTick, 1, MoveBit::RIGHT, 1, seq, arrivalMs(arriveTick));
+            }
+
+            // 단절 구간: 오래된 순번 / 범위 오류 / 수신 시각 역전 입력
+            script.ScheduleInput(220, 1, MoveBit::LEFT, 1, 5, arrivalMs(220));
+            script.ScheduleInput(221, 1, 0x80, 0, 200, arrivalMs(221));
+            script.ScheduleInput(222, 1, MoveBit::LEFT, 1, 201, 100);
+            // 복구: 정상 입력 재개
+            script.ScheduleInput(240, 1, MoveBit::LEFT, 0, 91, arrivalMs(240));
+
+            auto countFireSpawns = [&]() {
+                std::size_t n = 0;
+                for (const auto& e : sink.GetCapturedMessages())
+                    if (const auto* sp = std::get_if<SpawnPayload>(&e.message.payload))
+                        if (sp->kind == NetObjectKind::PROJ_PLAYER && sp->ownerPlayerId == 1)
+                            ++n;
+                return n;
+                };
+
+            bool neverStuckWhileLive = true;
+            bool neutralAfterTimeout = true;
+            bool invalidIgnored = false;
+            std::size_t logBeforeInvalid = 0;
+            std::size_t fireAt202 = 0;
+            std::size_t fireAt239 = 0;
+            FixedVec2 posAt202{};
+            FixedVec2 posAt239{};
+
+            for (std::uint32_t tick = 1; tick <= 250; ++tick)
+            {
+                engine.StepFrame(16'667, script, sink);
+                const std::uint8_t bits = engine.GetLastAppliedMoveBits(1);
+
+                if (tick >= 7 && tick <= 202 && bits != MoveBit::RIGHT) neverStuckWhileLive = false;
+                if (tick >= 203 && tick <= 239 && bits != MoveBit::NONE) neutralAfterTimeout = false;
+                if (tick == 202) { posAt202 = engine.FindObjectById(p1Id)->pos; fireAt202 = countFireSpawns(); }
+                if (tick == 219) logBeforeInvalid = engine.GetAcceptedInputLog().size();
+                if (tick == 223)
+                    invalidIgnored = (engine.GetAcceptedInputLog().size() == logBeforeInvalid)
+                    && (engine.GetLastValidReceivedTimeMs(1) == arrivalMs(185))
+                    && (engine.GetLastAcceptedInputSeq(1) == 90)
+                    && (bits == MoveBit::NONE);
+                if (tick == 239) { posAt239 = engine.FindObjectById(p1Id)->pos; fireAt239 = countFireSpawns(); }
+            }
+
+            const FixedVec2 posAt250 = engine.FindObjectById(p1Id)->pos;
+
+            Check(neverStuckWhileLive && neutralAfterTimeout && invalidIgnored
+                && logBeforeInvalid == 86
+                && posAt239.x > 20'000 && posAt239 == posAt202
+                && fireAt202 > 0 && fireAt239 == fireAt202 && countFireSpawns() == fireAt202
+                && engine.GetLastAppliedMoveBits(1) == MoveBit::LEFT
+                && engine.GetLastValidReceivedTimeMs(1) == arrivalMs(240)
+                && engine.GetLastAcceptedInputSeq(1) == 91
+                && engine.GetAcceptedInputLog().size() == 87
+                && posAt250.x == posAt239.x - 3300,
+                "HostSim1130: Neutralizes stuck input only after 300ms of lost input, ignores stale/invalid input, and recovers on normal input",
+                counters);
+        }
+    }
+
+    void RunHostSim1201Suite(TestCounters& counters)
+    {
+        using namespace host;
+        using namespace protocol;
+
+        // 1. 종료 -> 새 SessionId 초기화: 월드·ID·타이머·점수 리셋, 같은 세션 재시작 거부, 이전 세션 이벤트/상태 거부
+        {
+            InputScript script;
+            CaptureSink sink;
+            HostSimEngine engine{ 1000 };
+
+            const ObjectId oldP0 = engine.RequestSpawn(NetObjectKind::PLAYER, 1, 0, FixedVec2{ 10'000, 30'000 }, {}, 3, 100);
+            const ObjectId oldBoss = engine.RequestSpawn(NetObjectKind::MONSTER, MONSTER_SUBTYPE_BOSS, INVALID_PLAYER_SLOT, FixedVec2{ 15'000, 10'000 }, {}, 100, 1);
+            const ObjectId oldProj = engine.RequestSpawn(NetObjectKind::PROJ_PLAYER, 1, 0, FixedVec2{ 15'000, 10'000 }, {}, 1, 100);
+            engine.FlushLifecycleAtTickEnd(sink);
+
+            script.ScheduleInput(1, 0, MoveBit::RIGHT, 1, 1, 16);
+            engine.ApplyProjectileHit(oldProj, oldBoss, sink);
+            engine.StepFrame(50'000, script, sink); // 3틱 진행 -> 스냅샷·RESULT·점수·입력 로그 누적
+
+            // 이전 세션(1000)의 메시지와 스냅샷 보존
+            const Message staleMsg = sink.GetCapturedMessages().back().message;
+            const Message staleSnap = sink.GetCapturedBatches().back().parts.front();
+
+            // 종료 후 같은 SessionId(1000) 재시작은 거부되어야 함
+            sink.GetInnerFakeSink().Stop();
+            const bool sameSessionRejected = !engine.ResetSession(1000);
+
+            // 새 SessionId(1001)로 초기화 + 싱크 새 세션 시작
+            const bool newSessionAccepted = engine.ResetSession(1001);
+            sink.Clear();
+
+            const bool stateResetOk =
+                (engine.GetSessionId() == 1001)
+                && (engine.GetHostTick() == 0)
+                && (engine.GetTeamScore() == 0)
+                && !engine.GetTeamOutcome().has_value()
+                && engine.GetActiveObjects().empty()
+                && engine.GetAcceptedInputLog().empty()
+                && (engine.GetLastAcceptedInputSeq(0) == 0);
+
+            // 새 세션에서 ObjectId가 1부터 다시 발급되고, 틱 3 스냅샷이 StaleBatch 없이 정상 등록됨
+            const ObjectId newP0 = engine.RequestSpawn(NetObjectKind::PLAYER, 1, 0, FixedVec2{ 10'000, 30'000 }, {}, 3, 2);
+            InputScript newScript;
+            engine.StepFrame(50'000, newScript, sink); // 새 세션 틱 3 진행
+
+            const bool freshIdsAndTickOk =
+                (oldP0 == 1 && newP0 == 1)
+                && (engine.GetHostTick() == 3)
+                && !sink.GetCapturedBatches().empty()
+                && (sink.GetCapturedBatches().back().parts.front().header.sessionId == 1001);
+
+            // 이전 세션(1000)의 TCP 이벤트 및 UDP 스냅샷은 새 세션(1001)에서 거부됨
+            const bool staleRejected =
+                !engine.AcceptSessionMessage(staleMsg)
+                && !engine.AcceptSessionMessage(staleSnap)
+                && (sink.GetInnerFakeSink().EnqueueSend(net::Channel::Tcp, staleMsg) == net::SendResult::InvalidRequest
+                    || !engine.AcceptSessionMessage(staleMsg));
+
+            Check(sameSessionRejected && newSessionAccepted && stateResetOk && freshIdsAndTickOk && staleRejected,
+                "HostSim1201: Resets world/IDs/timers for new SessionId, rejects same-session restart, and rejects stale session messages",
+                counters);
+        }
+    }
+
+    void RunHostSim1202Suite(TestCounters& counters)
+    {
+        using namespace host;
+        using namespace protocol;
+        using Clock = std::chrono::steady_clock;
+
+        // 1. 최대 탄막(활성 203개: P0/P1 + 보스 + 몬스터 20 + 적 탄환 180) 60틱(1초) 비용·직렬화 크기·잔여 틱 측정
+        {
+            InputScript script;
+            CaptureSink sink;
+            HostSimEngine engine{ 1000 };
+
+            engine.RequestSpawn(NetObjectKind::PLAYER, 1, 0, FixedVec2{ 10'000, 50'000 }, {}, 3, 2);
+            engine.RequestSpawn(NetObjectKind::PLAYER, 1, 1, FixedVec2{ 20'000, 50'000 }, {}, 3, 2);
+            engine.RequestSpawn(NetObjectKind::MONSTER, MONSTER_SUBTYPE_BOSS, INVALID_PLAYER_SLOT, FixedVec2{ 27'000, 15'000 }, {}, 8000, 1);
+            for (int i = 0; i < 20; ++i)
+                engine.RequestSpawn(NetObjectKind::MONSTER, 1, INVALID_PLAYER_SLOT, FixedVec2{ 5'000 + i * 1'000, 10'000 }, {}, 50, 1);
+            for (int i = 0; i < 180; ++i)
+                engine.RequestSpawn(NetObjectKind::PROJ_MONSTER, 1, INVALID_PLAYER_SLOT, FixedVec2{ 5'000 + (i % 20) * 1'000, 15'000 }, FixedVec2{ 0, 30'000 }, 1, 1, 1);
+            engine.FlushLifecycleAtTickEnd(sink);
+
+            const std::size_t activeCount = engine.GetActiveObjects().size();
+
+            const auto simStart = Clock::now();
+            for (int tick = 0; tick < 60; ++tick)
+                engine.StepFrame(16'667, script, sink, 0.016f);
+            const auto simUs = std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - simStart).count();
+
+            // 마지막 20Hz 배치(6조각) 실제 CPacketCodec::Encode 비용·크기 측정
+            std::size_t partCount = 0;
+            std::size_t encodedBytesTotal = 0;
+            std::size_t maxPartBytes = 0;
+            std::int64_t encodeUs = 0;
+
+            if (!sink.GetCapturedBatches().empty())
+            {
+                const auto& lastBatch = sink.GetCapturedBatches().back();
+                partCount = lastBatch.parts.size();
+                std::vector<std::uint8_t> buf;
+                const auto encStart = Clock::now();
+                for (const auto& part : lastBatch.parts)
+                {
+                    if (CPacketCodec::Encode(part, buf) == CodecError::NONE)
+                    {
+                        encodedBytesTotal += buf.size();
+                        maxPartBytes = (std::max)(maxPartBytes, buf.size());
+                    }
+                }
+                encodeUs = std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - encStart).count();
+            }
+
+            std::cout << "[12/02 BENCH] active=" << activeCount
+                << ", sim60TicksUs=" << simUs
+                << ", encodeBatchUs=" << encodeUs
+                << ", parts=" << partCount
+                << ", totalBytes=" << encodedBytesTotal
+                << ", maxPartBytes=" << maxPartBytes
+                << ", clampedFrames=" << engine.GetClampedFrameCount()
+                << ", residualUs=" << engine.GetResidualUs() << '\n';
+
+            Check(activeCount == 203
+                && partCount == 6
+                && maxPartBytes > 0 && maxPartBytes <= MAX_UDP_BYTES
+                && engine.GetClampedFrameCount() == 0
+                && engine.GetResidualUs() < 16'667,
+                "HostSim1202: Measures max-danmaku 60-tick sim/extract/encode cost with <=1200B parts and zero clamped overload",
+                counters);
+        }
+    }
+
+    void RunHostSim1203Suite(TestCounters& counters)
+    {
+        using namespace host;
+        using namespace protocol;
+
+        // 1. 미전송 다중 조각 배치 교체(A->B) 및 전송 중 배치(B) 불변(C 대기), 중요 TCP 이벤트(E1, E2) 손실 없음 확인
+        {
+            auto makeBatch = [](std::uint32_t tick, std::size_t count) {
+                std::vector<ObjectStateRecord> recs;
+                recs.reserve(count);
+                for (std::size_t i = 0; i < count; ++i)
+                {
+                    ObjectStateRecord r{};
+                    r.objectId = static_cast<ObjectId>(i + 1);
+                    r.kind = NetObjectKind::MONSTER;
+                    r.subType = 1;
+                    r.alive = 1;
+                    r.pos.x = static_cast<std::int32_t>(tick * 100);
+                    r.hp = 100;
+                    r.maxHp = 100;
+                    recs.push_back(r);
+                }
+                std::uint32_t seq = tick;
+                net::SnapshotBatch batch{};
+                CHostWorldSync::BuildSnapshotBatch(1000, tick, seq, recs, batch);
+                return batch;
+                };
+
+            auto makeTcpMsg = [](MessageType type, std::uint32_t eventId) {
+                Message m{};
+                m.header.magic = MAGIC;
+                m.header.version = VERSION;
+                m.header.type = type;
+                m.header.totalBytes = (type == MessageType::DESPAWN) ? 44U : 60U;
+                m.header.sessionId = 1000;
+                m.header.roundId = 1;
+                m.header.sequence = eventId;
+                if (type == MessageType::DESPAWN)
+                    m.payload = DespawnPayload{ eventId, 10, DespawnReason::DESTROYED, 0, 0 };
+                else
+                    m.payload = CombatEventPayload{ eventId, CombatEventKind::ENTITY_DIED, 0, 0, 0, 1, 10, 0, 250, 250 };
+                return m;
+                };
+
+            net::FakeSendSink sink;
+            const Message e1 = makeTcpMsg(MessageType::COMBAT_EVENT, 1);
+            const Message e2 = makeTcpMsg(MessageType::DESPAWN, 2);
+            const net::SnapshotBatch batchA = makeBatch(3, 40); // 2조각
+            const net::SnapshotBatch batchB = makeBatch(6, 40); // 2조각
+            const net::SnapshotBatch batchC = makeBatch(9, 40); // 2조각
+
+            const auto qE1 = sink.EnqueueSend(net::Channel::Tcp, e1);
+            const auto qA = sink.EnqueueSnapshotBatch(batchA);
+            const auto qB = sink.EnqueueSnapshotBatch(batchB); // A 전체를 B로 교체
+            const auto qE2 = sink.EnqueueSend(net::Channel::Tcp, e2);
+
+            // 전송 시작 경계: B를 인출(in-flight) -> 이후 C 등록 시 B는 불변, C만 대기에 등록
+            const auto takenB = sink.TakePendingBatchForSend();
+            const auto qC = sink.EnqueueSnapshotBatch(batchC);
+            const auto inFlight = sink.PeekInFlightBatch();
+            const auto pending = sink.PeekPendingBatch();
+            const auto tcpQueue = sink.PeekSendQueue();
+
+            const bool bCleanNoMix = takenB.has_value()
+                && takenB->parts.size() == 2
+                && takenB->parts[0].header.hostTick == 6
+                && takenB->parts[1].header.hostTick == 6;
+            const bool inFlightUntouched = inFlight.has_value()
+                && inFlight->parts[0].header.hostTick == 6;
+            const bool pendingIsC = pending.has_value()
+                && pending->parts.size() == 2
+                && pending->parts[0].header.hostTick == 9;
+            const bool tcpPreserved = (tcpQueue.size() == 2)
+                && (tcpQueue[0].message == e1)
+                && (tcpQueue[1].message == e2);
+
+            Check(qE1 == net::SendResult::Queued && qE2 == net::SendResult::Queued
+                && qA == net::SendResult::Queued && qB == net::SendResult::ReplacedPending && qC == net::SendResult::Queued
+                && bCleanNoMix && inFlightUntouched && pendingIsC && tcpPreserved,
+                "HostSim1203: Replaces unsent multi-part batch cleanly, keeps in-flight batch immutable, and preserves TCP events",
+                counters);
+        }
+
+        // 2. 탄환 상태 최적화 전후 비교: 일반 등속 탄환 제외, 특수 탄환(patternType 2/3)만 스냅샷 포함 시 크기/조각 감소
+        {
+            std::vector<ObjectStateRecord> fullRecords;
+            std::vector<ObjectStateRecord> optimizedRecords;
+
+            for (ObjectId id = 1; id <= 7; ++id) // 플레이어 2 + 몬스터 5
+            {
+                ObjectStateRecord r{};
+                r.objectId = id;
+                r.kind = (id <= 2) ? NetObjectKind::PLAYER : NetObjectKind::MONSTER;
+                r.subType = 1;
+                r.alive = 1;
+                r.hp = 10;
+                r.maxHp = 10;
+                fullRecords.push_back(r);
+                optimizedRecords.push_back(r);
+            }
+            for (ObjectId id = 8; id <= 117; ++id) // 일반 등속 탄환 100발 + 특수 탄환(patternType 2/3) 10발
+            {
+                const std::uint8_t pat = (id > 107) ? static_cast<std::uint8_t>((id % 2) + 2) : 1;
+                ObjectStateRecord r{};
+                r.objectId = id;
+                r.kind = NetObjectKind::PROJ_MONSTER;
+                r.subType = 1;
+                r.alive = 1;
+                r.fsmState = pat;
+                r.hp = 1;
+                r.maxHp = 1;
+                fullRecords.push_back(r);
+                if (pat == 2 || pat == 3)
+                    optimizedRecords.push_back(r);
+            }
+
+            std::uint32_t seqFull = 1, seqOpt = 1;
+            net::SnapshotBatch fullBatch{}, optBatch{};
+            CHostWorldSync::BuildSnapshotBatch(1000, 12, seqFull, fullRecords, fullBatch);
+            CHostWorldSync::BuildSnapshotBatch(1000, 12, seqOpt, optimizedRecords, optBatch);
+
+            auto totalEncodedBytes = [](const net::SnapshotBatch& b) {
+                std::size_t sum = 0;
+                std::vector<std::uint8_t> buf;
+                for (const auto& p : b.parts)
+                    if (CPacketCodec::Encode(p, buf) == CodecError::NONE) sum += buf.size();
+                return sum;
+                };
+
+            const std::size_t fullBytes = totalEncodedBytes(fullBatch);
+            const std::size_t optBytes = totalEncodedBytes(optBatch);
+
+            std::cout << "[12/03 OPT] full=" << fullBatch.parts.size() << " parts (" << fullBytes << "B)"
+                << " -> optimized=" << optBatch.parts.size() << " part (" << optBytes << "B)\n";
+
+            Check(fullBatch.parts.size() == 4 && optBatch.parts.size() == 1
+                && optBytes < fullBytes && optBatch.parts[0].payload.index() != 0
+                && std::get<StateSnapshotPayload>(optBatch.parts[0].payload).objects.size() == 17,
+                "HostSim1203: Bullet state optimization excludes uniform bullets while preserving special bullets (4 parts -> 1 part)",
+                counters);
+        }
+    }
+
+    void RunHostSim1204Suite(TestCounters& counters)
+    {
+        using namespace host;
+        using namespace protocol;
+
+        // 1. 주간 전체 회귀: 동시 공격·아이템 경합·동일 틱 승패(VICTORY 우선, RESULT 1회)·씬 종료·새 세션 전환·이전 세션 거부
+        {
+            InputScript script;
+            CaptureSink sink;
+            HostSimEngine engine{ 1000 };
+
+            const ObjectId p0Id = engine.RequestSpawn(NetObjectKind::PLAYER, 1, 0, FixedVec2{ 10'000, 30'000 }, {}, 1, 10);
+            const ObjectId p1Id = engine.RequestSpawn(NetObjectKind::PLAYER, 1, 1, FixedVec2{ 20'000, 30'000 }, {}, 1, 10);
+            const ObjectId monId = engine.RequestSpawn(NetObjectKind::MONSTER, 1, INVALID_PLAYER_SLOT, FixedVec2{ 15'000, 20'000 }, {}, 10, 1);
+            const ObjectId bossId = engine.RequestSpawn(NetObjectKind::MONSTER, MONSTER_SUBTYPE_BOSS, INVALID_PLAYER_SLOT, FixedVec2{ 27'000, 10'000 }, {}, 100, 1);
+            const ObjectId itemId = engine.RequestSpawn(NetObjectKind::ITEM, 1, INVALID_PLAYER_SLOT, FixedVec2{ 15'000, 30'000 }, {}, 1, 0);
+            const ObjectId proj0 = engine.RequestSpawn(NetObjectKind::PROJ_PLAYER, 1, 0, FixedVec2{ 15'000, 20'000 }, {}, 1, 10);
+            const ObjectId proj1 = engine.RequestSpawn(NetObjectKind::PROJ_PLAYER, 1, 1, FixedVec2{ 15'000, 20'000 }, {}, 1, 10);
+            const ObjectId projBoss = engine.RequestSpawn(NetObjectKind::PROJ_PLAYER, 1, 1, FixedVec2{ 27'000, 10'000 }, {}, 1, 100);
+            engine.FlushLifecycleAtTickEnd(sink);
+
+            // 동시 공격({proj1, proj0} 역순) & 동시 아이템({1, 0} 역순) -> 모두 P0 확정
+            const std::size_t monHits = engine.ResolveSimultaneousProjectileHits(monId, { proj1, proj0 }, sink);
+            const PlayerSlot itemWinner = engine.ResolveItemPickup(itemId, { 1, 0 }, sink);
+
+            // 동일 틱 전원 사망 + 보스 처치 -> 연속 5틱 진행 후 VICTORY 우선 & RESULT 1회(1750점)
+            engine.ApplyDamageToPlayer(0, 1);
+            engine.ApplyDamageToPlayer(1, 1);
+            engine.ApplyProjectileHit(projBoss, bossId, sink);
+            engine.StepFrame(83'334, script, sink);
+
+            int resultCount = 0;
+            Message staleResultMsg{};
+            ResultPayload resultPayload{};
+            for (const auto& entry : sink.GetCapturedMessages())
+            {
+                if (entry.channel == net::Channel::Tcp && entry.message.header.type == MessageType::RESULT)
+                {
+                    ++resultCount;
+                    staleResultMsg = entry.message;
+                    resultPayload = std::get<ResultPayload>(entry.message.payload);
+                }
+            }
+
+            // 대기 생성·삭제가 남은 상태에서 씬 종료 -> 모든 활성 객체·결과 초기화
+            engine.RequestSpawn(NetObjectKind::MONSTER, 1, INVALID_PLAYER_SLOT, FixedVec2{ 10'000, 10'000 });
+            engine.TransitionScene();
+            const bool sceneClean =
+                engine.GetActiveObjects().empty()
+                && !engine.GetTeamOutcome().has_value()
+                && (engine.FindObjectById(p0Id) == nullptr)
+                && (engine.FindObjectById(p1Id) == nullptr);
+
+            // 새 세션(1001) 전환: 동일 세션(1001) 재시작 거부, 이전 세션(1000) RESULT 거부, 새 ObjectId 1부터 발급
+            sink.GetInnerFakeSink().Stop();
+            const bool resetOk = engine.ResetSession(1001);
+            sink.Clear();
+            const bool sameRejected = !engine.ResetSession(1001);
+            const bool staleRejected = !engine.AcceptSessionMessage(staleResultMsg);
+            const ObjectId freshP0 = engine.RequestSpawn(NetObjectKind::PLAYER, 1, 0, FixedVec2{ 10'000, 30'000 });
+
+            Check(monHits == 1 && itemWinner == 0
+                && resultCount == 1
+                && resultPayload.outcome == MatchOutcome::VICTORY
+                && resultPayload.finalTeamScore == 1750
+                && sceneClean && resetOk && sameRejected && staleRejected && freshP0 == 1,
+                "HostSim1204: Full regression passes across simultaneous combat/pickup, same-tick VICTORY, scene exit, and new session isolation",
+                counters);
+        }
+    }
+
 }
 
 int main()
@@ -820,6 +1933,23 @@ int main()
     RunHostSim1117Suite(counters);
     RunHostSim1118Suite(counters);
     RunHostSim1119Suite(counters);
+    RunHostSim1120Suite(counters);
+    RunHostSim1121Suite(counters);
+    RunHostSim1122Suite(counters);
+    RunHostSim1123Suite(counters);
+    RunHostSim1124Suite(counters);
+    RunHostSim1125Suite(counters);
+    RunHostSim1126Suite(counters);
+    RunHostSim1127Suite(counters);
+    RunHostSim1128Suite(counters);
+    RunHostSim1129Suite(counters);
+    RunHostSim1130Suite(counters);
+    RunHostSim1201Suite(counters);
+    RunHostSim1202Suite(counters);
+    RunHostSim1203Suite(counters);
+    RunHostSim1204Suite(counters);
+
+
     std::cout << "-------------------------------------------------------------------\n";
     std::cout << "Passed: " << counters.passed << '\n';
     std::cout << "Failed: " << counters.failed << '\n';

@@ -9,11 +9,130 @@
 #include <string_view>
 #include <new>
 #include <utility>
+#include <chrono>
 
 #pragma comment(lib, "Bcrypt.lib")
 
+#define LOG_EVENT
+
 namespace network
 {
+    static std::uint64_t NowMs()
+    {
+        using namespace std::chrono;
+        return static_cast<std::uint64_t>(duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count());
+    }
+
+    static protocol::EventId GetGameEventId(const protocol::Message& message) noexcept
+    {
+        if (const auto* spawn = std::get_if<protocol::SpawnPayload>(&message.payload))
+            return spawn->eventId;
+
+        if (const auto* despawn = std::get_if<protocol::DespawnPayload>(&message.payload))
+            return despawn->eventId;
+
+        if (const auto* combat = std::get_if<protocol::CombatEventPayload>(&message.payload))
+            return combat->eventId;
+
+        if (const auto* result = std::get_if<protocol::ResultPayload>(&message.payload))
+            return result->eventId;
+
+        return 0;
+    }
+
+    static std::string GetCombatEventKindText(const protocol::CombatEventKind& kind) noexcept
+    {
+        switch (kind)
+        {
+        case protocol::CombatEventKind::DAMAGE_APPLIED: return "DAMAGE_APPLIED";
+        case protocol::CombatEventKind::ENTITY_DIED: return "ENTITY_DIED";
+        case protocol::CombatEventKind::ITEM_PICKED: return "ITEM_PICKED";
+        case protocol::CombatEventKind::SCORE_CHANGED: return "SCORE_CHANGED";
+        default: return "";
+        }
+    }
+
+#ifdef _DEBUG
+    static void LogGameEvent(const char* label, const protocol::Message& message)
+    {
+        const auto eventId = GetGameEventId(message);
+        if (eventId == 0)
+            return;
+
+        const auto& header = message.header;
+        const char* typeText = nullptr;
+
+        switch (header.type)
+        {
+        case protocol::MessageType::SPAWN:   typeText = "SPAWN"; break;
+        case protocol::MessageType::DESPAWN: typeText = "DESPAWN"; break;
+        case protocol::MessageType::COMBAT_EVENT: typeText = "COMBAT_EVENT"; break;
+        case protocol::MessageType::RESULT:       typeText = "RESULT"; break;
+        default:                                 return;
+        }
+
+        std::cout << label << " type=" << typeText;
+
+        switch (header.type)
+        {
+        case protocol::MessageType::SPAWN:
+        {
+            if (const auto* spawn = std::get_if<protocol::SpawnPayload>(&message.payload))
+            {
+                std::cout << " kind=" << static_cast<unsigned int>(spawn->kind)
+                    << " subType=" << static_cast<unsigned int>(spawn->subType)
+                    << " objectId=" << spawn->objectId;
+            }
+            break;
+        }
+
+        case protocol::MessageType::DESPAWN:
+        {
+            if (const auto* despawn = std::get_if<protocol::DespawnPayload>(&message.payload))
+            {
+                std::cout << " objectId=" << despawn->objectId;
+            }
+            break;
+        }
+
+        case protocol::MessageType::COMBAT_EVENT: {
+            const auto* combat = std::get_if<protocol::CombatEventPayload>(&message.payload);
+            if (!combat)
+                break;
+
+            std::cout << " kind=" << GetCombatEventKindText(combat->kind);
+        } break;
+
+        case protocol::MessageType::RESULT: {
+            const auto* result = std::get_if<protocol::ResultPayload>(&message.payload);
+            if (!result)
+                break;
+
+            switch (result->outcome)
+            {
+            case protocol::MatchOutcome::DEFEAT:
+                std::cout << " MatchOutcome=DEFEAT";
+                break;
+            case protocol::MatchOutcome::VICTORY:
+                std::cout << " MatchOutcome=VICTORY";
+                break;
+            default:
+                std::cout << " MatchOutcome=INVALID";
+                break;
+            }
+                
+        } break;
+        default:
+            break;
+        }
+
+        std::cout << " sessionId=" << header.sessionId
+            << " hostTick=" << header.hostTick
+            << " eventId=" << eventId
+            << " sequence=" << header.sequence << '\n';
+    }
+#endif
+
     CSessionMgr::CSessionMgr(CNetworkMgr& network) : network(network) {}
 
     NetworkResult CSessionMgr::StartHost(unsigned short tcpPort, unsigned short udpPort)
@@ -152,7 +271,7 @@ namespace network
         if (result == net::SendResult::Queued)
         {
             startInfo = payload;
-            state = SessionState::Started;
+            EnterStarted();
         }
 
         return result;
@@ -173,13 +292,10 @@ namespace network
         constexpr std::string_view HEX = "0123456789ABCDEF";
 
         std::string result;
-        result.reserve(9);
+        result.reserve(4);
 
-        for (int digit = 0; digit < 8; ++digit)
+        for (int digit = 4; digit < 8; ++digit)
         {
-            if (digit == 4)
-                result.push_back('-');
-
             const int shift = (7 - digit) * 4;
             result.push_back(HEX[(value >> shift) & 0xFu]);
         }
@@ -190,32 +306,22 @@ namespace network
 
     bool CSessionMgr::DecodeRoomCode(const std::string& code, std::string& outIp)
     {
-        std::string digits;
-
-        if (code.size() == 8)
-        {
-            digits = code;
-        }
-        else if (code.size() == 9 && code[4] == '-')
-        {
-            digits = code.substr(0, 4) + code.substr(5);
-        }
-        else
+        if (code.size() != 4)
         {
             outIp.clear();
             return false;
         }
 
         // from_chars가 허용할 수 있는 부호 등의 입력도 명시적으로 거부
-        if (digits.find_first_not_of("0123456789abcdefABCDEF") != std::string::npos)
+        if (code.find_first_not_of("0123456789abcdefABCDEF") != std::string::npos)
         {
             outIp.clear();
             return false;
         }
 
         std::uint32_t value = 0;
-        const char* begin = digits.data();
-        const char* end = begin + digits.size();
+        const char* begin = code.data();
+        const char* end = begin + code.size();
         const auto parsed = std::from_chars(begin, end, value, 16);
 
         if (parsed.ec != std::errc{} || parsed.ptr != end)
@@ -224,14 +330,11 @@ namespace network
             return false;
         }
 
-        std::string result = std::to_string((value >> 24) & 0xFFu);
-        result += "." + std::to_string((value >> 16) & 0xFFu);
-        result += "." + std::to_string((value >> 8) & 0xFFu);
-        result += "." + std::to_string(value & 0xFFu);
-
+        std::string result = "192.168.";
+        result += std::to_string((value >> 8) & 0xFFu);
+        result += "." + std::to_string(value & 0xFFu);;
         outIp = std::move(result);
         return true;
-        return false;
     }
 
     std::string CSessionMgr::GetRoomCode() const
@@ -332,6 +435,43 @@ namespace network
         }
     }
 
+    void CSessionMgr::EnterStarted()
+    {
+        const auto nowMs = NowMs();
+        lastValidReceiveMs = nowMs;
+        lastHeartbeatQueuedMs = nowMs;
+        state = SessionState::Started;
+    }
+
+    void CSessionMgr::UpdateHeartbeat()
+    {
+        constexpr std::uint64_t HEARTBEAT_INTERVAL_MS = 1000;
+        constexpr std::uint64_t RECEIVE_TIMEOUT_MS = 5000;
+
+        const auto nowMs = NowMs();
+
+        if (nowMs - lastValidReceiveMs >= RECEIVE_TIMEOUT_MS)
+        {
+            lastNetworkEvent = NetworkEvent{ NetworkEventType::Disconnected, peerTcpAddress, WSAETIMEDOUT };
+
+            network.Shutdown();
+            ResetHandshake();
+            state = SessionState::Disconnected;
+            return;
+        }
+
+        if (nowMs - lastHeartbeatQueuedMs < HEARTBEAT_INTERVAL_MS)
+            return;
+
+        protocol::Message heartbeat{};
+        heartbeat.header.type = protocol::MessageType::HEARTBEAT;
+        heartbeat.header.sessionId = sessionId;
+        heartbeat.payload = protocol::HeartbeatPayload{};
+
+        if (network.EnqueueSend(net::Channel::Tcp, heartbeat) == net::SendResult::Queued)
+            lastHeartbeatQueuedMs = nowMs;
+    }
+
     void CSessionMgr::Update()
     {
         NetworkEvent event{};
@@ -345,15 +485,17 @@ namespace network
         for (std::size_t i = 0; i < MAX_MESSAGES_PER_UPDATE; ++i)
         {
             if (!CanProcessReceivedMessage())
-                return;
+                break;
 
             ReceivedMessage received{};
-
             if (!network.TryReceive(received))
-                return;
+                break;
 
             HandleReceivedMessage(std::move(received));
         }
+
+        if (state == SessionState::Started)
+            UpdateHeartbeat();
     }
 
     void CSessionMgr::HandleNetworkEvent(const NetworkEvent& event)
@@ -511,7 +653,10 @@ namespace network
         peerTcpAddress = {};
         peerUdpAddress = {};
         gameReceiveQueue.clear();
+        acceptedEventIds.clear();
         playerInputSequence = 0;
+        lastValidReceiveMs = 0;
+        lastHeartbeatQueuedMs = 0;
     }
 
     void CSessionMgr::SendUdpRegister()
@@ -703,7 +848,7 @@ namespace network
         }
 
         startInfo = *payload;
-        state = SessionState::Started;
+        EnterStarted();
     }
 
     void CSessionMgr::Stop()
@@ -746,7 +891,14 @@ namespace network
         if (!IsGameMessageAllowed(role, transport, message))
             return net::SendResult::InvalidRequest;
 
-        return network.EnqueueSend(channel, message);
+        const auto result = network.EnqueueSend(channel, message);
+
+#if defined(_DEBUG) && defined(LOG_EVENT)
+        if (IsHost() && result == net::SendResult::Queued)
+            LogGameEvent("[HOST] QUEUED", message);
+#endif
+
+        return result;
     }
 
     net::SendResult CSessionMgr::EnqueueSnapshotBatch(const net::SnapshotBatch& batch)
@@ -793,6 +945,72 @@ namespace network
         return EnqueueSend(net::Channel::Udp, message);
     }
 
+    net::SendResult CSessionMgr::SendSpawn(const protocol::SpawnPayload& spawn, std::uint32_t hostTick)
+    {
+        protocol::Message message{};
+        message.header.type = protocol::MessageType::SPAWN;
+        message.header.sessionId = sessionId;
+        message.header.sequence = spawn.eventId;
+        message.header.hostTick = hostTick;
+        message.payload = spawn;
+
+        return EnqueueSend(net::Channel::Tcp, message);
+    }
+
+    net::SendResult CSessionMgr::SendSnapshot(std::span<const protocol::ObjectStateRecord> states, std::uint32_t hostTick)
+    {
+        if (state != SessionState::Started)
+            return net::SendResult::NotRunning;
+
+        if (!IsHost())
+            return net::SendResult::InvalidRequest;
+
+        constexpr std::size_t objectsPerPart = protocol::MAX_SNAPSHOT_OBJECTS_PER_PACKET;
+        constexpr std::size_t maxObjects = objectsPerPart * net::MAX_SNAPSHOT_PARTS_PER_BATCH;
+
+        if (states.size() > maxObjects)
+            return net::SendResult::TooLarge;
+
+        const std::size_t partCount = states.empty() ? 1 : (states.size() + objectsPerPart - 1) / objectsPerPart;
+
+        try
+        {
+            net::SnapshotBatch batch{};
+            batch.parts.reserve(partCount);
+
+            for (std::size_t partIndex = 0; partIndex < partCount; ++partIndex)
+            {
+                protocol::StateSnapshotPayload snapshot{};
+                snapshot.snapshotTick = hostTick;
+                snapshot.partIndex = static_cast<std::uint8_t>(partIndex);
+                snapshot.partCount = static_cast<std::uint8_t>(partCount);
+
+                if (!states.empty())
+                {
+                    const std::size_t offset = partIndex * objectsPerPart;
+                    const std::size_t count = (std::min)(objectsPerPart, states.size() - offset);
+                    const auto part = states.subspan(offset, count);
+                    snapshot.objects.assign(part.begin(), part.end());
+                }
+
+                protocol::Message message{};
+                message.header.type = protocol::MessageType::STATE_SNAPSHOT;
+                message.header.sessionId = sessionId;
+                message.header.sequence = hostTick;
+                message.header.hostTick = hostTick;
+                message.payload = std::move(snapshot);
+
+                batch.parts.push_back(std::move(message));
+            }
+
+            return EnqueueSnapshotBatch(batch);
+        }
+        catch (const std::bad_alloc&)
+        {
+            return net::SendResult::NoMemory;
+        }
+    }
+
     bool CSessionMgr::TryReceiveGame(ReceivedMessage& out)
     {
         if (state != SessionState::Started || gameReceiveQueue.empty())
@@ -804,21 +1022,71 @@ namespace network
         return true;
     }
 
-    bool CSessionMgr::TryReceivePlayerInput(protocol::PlayerInputPayload& outInput, std::uint64_t& outReceivedTimeMs)
+    template<typename Payload>
+    bool CSessionMgr::TryReceiveGamePayload(Payload& out, protocol::PacketHeader* outHeader, std::uint64_t* outReceivedTimeMs)
     {
-        if (!IsHost() || state != SessionState::Started || gameReceiveQueue.empty())
+        if (state != SessionState::Started || gameReceiveQueue.empty())
             return false;
 
-        const auto& received = gameReceiveQueue.front();
-        const auto* input = std::get_if<protocol::PlayerInputPayload>(&received.message.payload);
+        auto& received = gameReceiveQueue.front();
+        auto* payload = std::get_if<Payload>(&received.message.payload);
 
-        if (!input)
+        if (!payload)
             return false;
 
-        outInput = *input;
-        outReceivedTimeMs = received.receivedTimeMs;
+        out = std::move(*payload);
+
+        if (outHeader)
+            *outHeader = received.message.header;
+
+        if (outReceivedTimeMs)
+            *outReceivedTimeMs = received.receivedTimeMs;
+
         gameReceiveQueue.pop_front();
         return true;
+    }
+
+    bool CSessionMgr::TryReceivePlayerInput(protocol::PlayerInputPayload& outInput, std::uint64_t& outReceivedTimeMs)
+    {
+        if (!IsHost())
+            return false;
+
+        return TryReceiveGamePayload(outInput, nullptr, &outReceivedTimeMs);
+    }
+
+    bool CSessionMgr::TryReceiveSpawn(protocol::SpawnPayload& out, protocol::PacketHeader& outHeader) {
+        if (IsHost())
+            return false;
+
+        return TryReceiveGamePayload(out, &outHeader, nullptr);
+    }
+
+    bool CSessionMgr::TryReceiveDespawn(protocol::DespawnPayload& out, protocol::PacketHeader& outHeader) {
+        if (IsHost())
+            return false;
+
+        return TryReceiveGamePayload(out, &outHeader, nullptr);
+    }
+
+    bool CSessionMgr::TryReceiveCombatEvent(protocol::CombatEventPayload& out, protocol::PacketHeader& outHeader) {
+        if (IsHost())
+            return false;
+
+        return TryReceiveGamePayload(out, &outHeader, nullptr);
+    }
+
+    bool CSessionMgr::TryReceiveSnapshot(protocol::StateSnapshotPayload& out, protocol::PacketHeader& outHeader) {
+        if (IsHost())
+            return false;
+
+        return TryReceiveGamePayload(out, &outHeader, nullptr);
+    }
+
+    bool CSessionMgr::TryReceiveResult(protocol::ResultPayload& out, protocol::PacketHeader& outHeader) {
+        if (IsHost())
+            return false;
+
+        return TryReceiveGamePayload(out, &outHeader, nullptr);
     }
 
     bool CSessionMgr::IsGameMessageAllowed(NetworkRole senderRole, TransportType transport, const protocol::Message& message) const
@@ -875,8 +1143,20 @@ namespace network
     void CSessionMgr::HandleGameMessage(ReceivedMessage received)
     {
         const NetworkRole senderRole = IsHost() ? NetworkRole::Client : NetworkRole::Host;
+        const auto& message = received.message;
+        const bool isHeartbeat = message.header.type == protocol::MessageType::HEARTBEAT;
 
-        if (!IsGameMessageAllowed(senderRole, received.transport, received.message))
+        if (isHeartbeat)
+        {
+            if (state != SessionState::Started ||
+                received.transport != TransportType::TCP || sessionId == 0 ||
+                message.header.sessionId != sessionId || message.header.roundId != 1 ||
+                !std::holds_alternative<protocol::HeartbeatPayload>(message.payload))
+            {
+                return;
+            }
+        }
+        else if (!IsGameMessageAllowed(senderRole, received.transport, message))
             return;
 
         const sockaddr_in& expectedPeer = received.transport == TransportType::UDP ? peerUdpAddress : peerTcpAddress;
@@ -890,18 +1170,46 @@ namespace network
             return;
         }
 
+        if (state == SessionState::Started && received.receivedTimeMs > lastValidReceiveMs)
+            lastValidReceiveMs = received.receivedTimeMs;
+
+        if (isHeartbeat)
+            return;
+
+        const auto eventId = GetGameEventId(message);
+
+        if (eventId != 0 && acceptedEventIds.contains(eventId))
+            return;
+
         int error = WSAENOBUFS;
 
         if (gameReceiveQueue.size() < net::MAX_RECV_QUEUE_ENTRIES)
         {
+            bool queued = false;
+
             try
             {
+                if (eventId != 0)
+                    acceptedEventIds.insert(eventId);
+
                 gameReceiveQueue.push_back(std::move(received));
-                return;
+                queued = true;
             }
             catch (const std::bad_alloc&)
             {
+                if (eventId != 0)
+                    acceptedEventIds.erase(eventId);
+
                 error = WSA_NOT_ENOUGH_MEMORY;
+            }
+
+            if (queued)
+            {
+#if defined(_DEBUG) && defined(LOG_EVENT)
+                if (!IsHost() && eventId != 0)
+                    LogGameEvent("[CLIENT] ACCEPTED", gameReceiveQueue.back().message);
+#endif
+                return;
             }
         }
 

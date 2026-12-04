@@ -1,7 +1,8 @@
 ﻿#pragma once
 #include "CScene.h"
 #include "../host/HostSimCore.h"
-#include <optional>
+#include <deque>
+
 
 class CSound;
 class CStageHUD;
@@ -15,6 +16,10 @@ private:
     bool               m_bClear;
     bool               m_bFail;
     float              m_fClearAcc;
+
+    CTexture* m_fadeTexture = nullptr;
+    float m_entryFadeAlpha = 1.f;
+    bool m_waitingForEntryFade = true;
 
     CStageHUD* m_pHud;
 
@@ -32,7 +37,6 @@ private:
     struct RemotePlayerState
     {
         protocol::ObjectId objectId = 0;
-        std::optional<std::uint32_t> lastSnapshotTick;
     };
 
     double m_inputSendAccumulator = 0.0;
@@ -41,9 +45,21 @@ private:
     std::array<protocol::ObjectId, protocol::MAX_PROTOCOL_PLAYERS> m_playerObjectIds{};
     std::uint32_t m_hostTick = 0;
     protocol::EventId m_nextSpawnEventId = 2;
-    protocol::ObjectId m_lastSyncedMissileObjectId = 0;
+    protocol::ObjectId m_lastQueuedSpawnObjectId = 0;
+    std::deque<protocol::SpawnPayload> m_pendingSpawns;
 
     bool m_playerSpawnsQueued = false;
+    bool m_bBossBgmPlayed = false;
+    bool m_bBossDefeated = false;
+    bool m_bResultSent = false;
+    void EvaluateHostMatchOutcome();
+    void SendMatchResultOnce(protocol::MatchOutcome outcome);
+    std::deque<protocol::Message> m_pendingItemEvents;
+
+    bool FlushItemEvents();
+
+protected:
+    void OnObjectAdded(CObject* _pObj, GROUP_TYPE _eType) override;
 
 public:
     virtual void update();
@@ -51,9 +67,20 @@ public:
     virtual void render(HDC _dc);
     virtual void Exit();
 
-    void Clear() { m_bClear = true; }
-    void Fail() { m_bFail = true; }
+    void Clear() { if(!m_bClear && !m_bFail) m_bClear = true; }
+    void Fail() { if (!m_bClear && !m_bFail) m_bFail = true; }
+    void MarkBossDefeated() { m_bBossDefeated = true; }
     void InitEvents();
+    bool ConfirmItemPickup(protocol::ObjectId itemId, protocol::PlayerSlot slot);
+    void ReportMonsterCombat(
+        protocol::ObjectId monsterId,
+        protocol::ObjectId missileId,
+        protocol::PlayerSlot ownerSlot,
+        std::int32_t confirmedHp,
+        bool died,
+        std::int32_t scoreDelta,
+        std::uint32_t teamScore); 
+    void QueueDespawn(protocol::ObjectId objectId, protocol::DespawnReason reason);
 public:
     CScene_Stage01();
     ~CScene_Stage01();

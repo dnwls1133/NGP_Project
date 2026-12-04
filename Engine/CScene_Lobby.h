@@ -5,6 +5,7 @@
 #endif
 
 #include <windows.h>
+#include <optional>
 #include <string>
 
 #include "CScene.h"
@@ -29,16 +30,28 @@ public:
 
 private:
     CTexture* m_pBackground;
+    CTexture* m_pRoomCodeLogo = nullptr;
+    CTexture* m_pWaitPlayerLogo = nullptr;
+    CTexture* m_pEnterPlayerLogo = nullptr;
+    CTexture* m_pWaitDecisionLogo = nullptr;
     CSound* m_pTheme;
 
     CMenuItem* m_startButton;
+    CMenuItem* m_readyButton;
     CMenuItem* m_backButton;
 
     HFONT m_hFont;
 
     std::wstring inputRoomCode;
     bool leavingLobby = false;
+    std::optional<bool> requestedReady;
+    bool readyAfterJoin = false;
 
+    void SubmitClientAction();
+    void SubmitReady(bool ready);
+    void SubmitHostStart();
+    void RenderPanelContents(HDC dc, Vec2 panelPos, int targetTop);
+    void UpdateActionButtons();
     void LogSessionState();
     void ResumeHostWaiting();
 

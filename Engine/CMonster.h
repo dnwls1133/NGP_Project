@@ -30,6 +30,7 @@ class CMonster :
 protected:
    
     tMonInfo    m_tInfo;
+    float       m_fMaxHP = 0.f;
     double      dAccTime0;
     double      dAccTime1;
     AI*         m_pAI;
@@ -41,6 +42,8 @@ protected:
 
 public:
     virtual void update();
+    void finalupdate() override;
+    void ApplyMonsterSnapshot(const protocol::ObjectStateRecord& state, std::uint32_t tick);
     virtual void render(HDC _dc);
 public:
     virtual void CreateMissile(int type);
@@ -57,6 +60,11 @@ public:
     const tMonInfo& GetInfo() { return m_tInfo; }
     void SetAnim(MON_TYPE eType);
     bool GetsignalDead() { return m_signaldead; }
+    void BeginHitFlash();
+    void BeginDeath();
+    void SetConfirmedHP(float _hp) { m_tInfo.fHP = _hp; }
+    protocol::ObjectStateRecord ExportStateRecord() const;
+
     protocol::SpawnPayload
         ExportSpawnPayload(protocol::EventId eventId) const override;
 
@@ -66,9 +74,16 @@ public:
         m_tInfo.ePattern = eType;
     }
 private:
+    std::optional<std::uint32_t> m_lastSnapshotTick;
+    Vec2 m_snapshotPosition;
+    Vec2 m_snapshotVelocity;
+    Vec2 m_snapshotOffset;
+    float m_snapshotElapsed = 0.f;
+
     void SetMonInfo(const tMonInfo& _info)
     {
         m_tInfo = _info;
+        m_fMaxHP = _info.fHP;
     }
    
 

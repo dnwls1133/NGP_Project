@@ -44,7 +44,7 @@ public:
     void Load(const wstring& _strRelativePath);
 public:
 	void update();
-	void render(HDC _dc);
+	void render(HDC _dc, bool drawWhite = false);
 	void Create(CTexture* _pTex, Vec2 _vLT, Vec2 _vSliceSize, Vec2 _vStep, float _fDuration,UINT _iFrameCount);
 
 public:
