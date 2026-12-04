@@ -975,6 +975,11 @@ void CScene_Stage01::Enter()
         CAnimator preload;
         preload.LoadAnimation(L"animation\\Boss1Enemy_Move.anim");
         preload.LoadAnimation(L"animation\\Boss1Enemy_Dead.anim");
+        preload.LoadAnimation(L"animation\\Boss1Enemy_Hit.anim");
+        preload.LoadAnimation(L"animation\\MonsterMissile0.anim");
+        preload.LoadAnimation(L"animation\\MonsterMissile1.anim");
+        preload.LoadAnimation(L"animation\\MonsterMiddleMissile1.anim");
+        preload.LoadAnimation(L"animation\\MonsterMiddleMissile2.anim");
     }
 
     CRankMgr::GetInst()->CurrentRanking.Score = 0;
