@@ -677,7 +677,11 @@ void CScene_Stage01::update()
                         {
                             remote.objectId = spawn.objectId;
                             if (auto* player = GetPlayer(spawn.ownerPlayerId))
+                            {
                                 player->ResetNetworkPosition(Vec2(spawn.pos.x / 100.f, spawn.pos.y / 100.f));
+                                player->SetConfirmedHP(spawn.hp);
+                                player->SetConfirmedLevel(spawn.subType);
+                            }
                         }
                     }
                     else if (spawn.kind == protocol::NetObjectKind::PROJ_PLAYER ||
@@ -874,6 +878,9 @@ void CScene_Stage01::update()
                                         snapshot.snapshotTick, object.alive ? SnapshotLerpDuration : 0.f);
                                 if (!applied)
                                     break;
+
+                                player->SetConfirmedHP(object.hp);
+                                player->SetConfirmedLevel(object.subType);
 
                                 if (object.alive == 0) {
                                     player->setdead();

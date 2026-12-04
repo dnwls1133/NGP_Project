@@ -45,6 +45,12 @@ public:
     bool IsAlivePlayer() { return !m_dead && m_iHp > 0; }
 
     void FullHP() { m_iHp = 3; }
+    void SetConfirmedHP(int hp) { m_iHp = hp < 0 ? 0 : hp; }
+    void SetConfirmedLevel(std::uint8_t level)
+    {
+        if (level >= 1 && level <= 5)
+            m_iLvl = static_cast<int>(level);
+    }
     void setclear() { m_clear = true; }
     void setdead() { m_dead = true; }
     int GetPlayerAtk() { return m_iAtk; }
