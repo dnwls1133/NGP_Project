@@ -159,6 +159,33 @@ namespace network
             && !mgr.stopRequested.load() && !mgr.TryPopEvent(event);
         }
 
+        struct SendByteTotals
+        {
+            std::uint64_t tcpBytes = 0;
+            std::uint64_t snapshotUdpBytes = 0;
+        };
+
+        static void InstallSendMeasurement(CNetworkMgr& mgr, SendByteTotals& totals)
+        {
+            mgr.tcpSendOverride = [&totals](SOCKET socket, const char* data, int size) -> int {
+                const int sent = send(socket, data, size, 0);
+                if (sent > 0)
+                    totals.tcpBytes += static_cast<std::uint64_t>(sent);
+
+                return sent;
+                };
+
+            mgr.snapshotSendOverride = [&totals](
+                SOCKET socket, const sockaddr_in& destination,
+                const std::vector<std::uint8_t>& bytes) -> int {
+                    const int error = CNetworkMgr::SendSnapshotPart(socket, destination, bytes);
+                    if (error == 0)
+                        totals.snapshotUdpBytes += bytes.size();
+
+                    return error;
+                };
+        }
+
         static void InstallStopTestSender(CNetworkMgr& mgr, bool udp, std::atomic<bool>& paused)
         {
             if (udp)
@@ -187,7 +214,7 @@ namespace network
                 };
         }
 
-        static void ClearStopTestSender(CNetworkMgr& mgr)
+        static void ClearSendOverrides(CNetworkMgr& mgr)
         {
             mgr.tcpSendOverride = {};
             mgr.snapshotSendOverride = {};
@@ -884,7 +911,7 @@ namespace network_mgr_test
 
             const bool passed = exercise();
             mgr.Shutdown();
-            Access::ClearStopTestSender(mgr);
+            Access::ClearSendOverrides(mgr);
 
             if (!passed)
                 return false;
@@ -2170,8 +2197,25 @@ namespace network_mgr_test
 
             std::cout << "\n=== CNetworkMgr 시험 " << round << " ===\n";
 
+            using Access = network::SnapshotBatchTestAccess;
+
+            Access::SendByteTotals sendBytes{};
+            const bool measureSend = host && mode == TestMode::Concurrent;
+
+            if (measureSend)
+                Access::InstallSendMeasurement(mgr, sendBytes);
+
             const bool passed = RunRound(mgr, host, hostIp, tcpPort, udpPort, round, mode);
             mgr.Shutdown();
+
+            if (measureSend)
+            {
+                Access::ClearSendOverrides(mgr);
+
+                std::cout << "[STATS] Socket send bytes"
+                    << ", tcp=" << sendBytes.tcpBytes
+                    << ", snapshotUdp=" << sendBytes.snapshotUdpBytes << '\n';
+            }
 
             if (!passed)
                 return false;
