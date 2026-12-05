@@ -8,6 +8,8 @@
 #include "CPathMgr.h"
 #include "CResMgr.h"
 
+#include <unordered_map>
+
 
 CAnimation::CAnimation()
 	: m_pAnimator(nullptr)
@@ -160,6 +162,23 @@ void CAnimation::Save(const wstring& _strRelativePath)
 
 void CAnimation::Load(const wstring& _strRelativePath)
 {
+    struct CachedAnimationData
+    {
+        wstring strName;
+        CTexture* pTex = nullptr;
+        vector<tAnimFrm> vecFrm;
+    };
+    static std::unordered_map<wstring, CachedAnimationData> s_animCache;
+
+    auto cachedIt = s_animCache.find(_strRelativePath);
+    if (cachedIt != s_animCache.end())
+    {
+        m_strName = cachedIt->second.strName;
+        m_pTex = cachedIt->second.pTex;
+        m_vecFrm = cachedIt->second.vecFrm;
+        return;
+    }
+
     wstring strFilePath = CPathMgr::GetInst()->GetContentPath();
     strFilePath += _strRelativePath;
 
@@ -237,8 +256,7 @@ void CAnimation::Load(const wstring& _strRelativePath)
         m_vecFrm.push_back(frm);
     }
 
-
-
-
     fclose(pFile);
+
+    s_animCache.emplace(_strRelativePath, CachedAnimationData{ m_strName, m_pTex, m_vecFrm });
 }

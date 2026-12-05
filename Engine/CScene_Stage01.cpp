@@ -620,7 +620,7 @@ void CScene_Stage01::update()
                     if (!evt.triggered && hostElapsedSec >= evt.triggerTime) // 11/15 m_dAcc를 hostElapsedSec으로 수정
                     {
 
-                        if (hostElapsedSec >= 130.f && !m_bBossBgmPlayed)
+                        if (hostElapsedSec >= 60.f && !m_bBossBgmPlayed)
                         {
                             CSoundMgr::GetInst()->PlayBGM(m_pBossTheme);
                             m_bBossBgmPlayed = true;
@@ -677,7 +677,11 @@ void CScene_Stage01::update()
                         {
                             remote.objectId = spawn.objectId;
                             if (auto* player = GetPlayer(spawn.ownerPlayerId))
+                            {
                                 player->ResetNetworkPosition(Vec2(spawn.pos.x / 100.f, spawn.pos.y / 100.f));
+                                player->SetConfirmedHP(spawn.hp);
+                                player->SetConfirmedLevel(spawn.subType);
+                            }
                         }
                     }
                     else if (spawn.kind == protocol::NetObjectKind::PROJ_PLAYER ||
@@ -875,6 +879,9 @@ void CScene_Stage01::update()
                                 if (!applied)
                                     break;
 
+                                player->SetConfirmedHP(object.hp);
+                                player->SetConfirmedLevel(object.subType);
+
                                 if (object.alive == 0) {
                                     player->setdead();
                                     player->SetRespawnInvincible(false);
@@ -975,6 +982,11 @@ void CScene_Stage01::Enter()
         CAnimator preload;
         preload.LoadAnimation(L"animation\\Boss1Enemy_Move.anim");
         preload.LoadAnimation(L"animation\\Boss1Enemy_Dead.anim");
+        preload.LoadAnimation(L"animation\\Boss1Enemy_Hit.anim");
+        preload.LoadAnimation(L"animation\\MonsterMissile0.anim");
+        preload.LoadAnimation(L"animation\\MonsterMissile1.anim");
+        preload.LoadAnimation(L"animation\\MonsterMiddleMissile1.anim");
+        preload.LoadAnimation(L"animation\\MonsterMiddleMissile2.anim");
     }
 
     CRankMgr::GetInst()->CurrentRanking.Score = 0;
@@ -1149,7 +1161,7 @@ void CScene_Stage01::InitEvents()
     RECT rBackrect = { (vBackPos.x - vBackScale.x / 2.f),(vBackPos.y - vBackScale.y / 2.f),(vBackPos.x + vBackScale.x / 2.f),(vBackPos.x + vBackScale.y / 2.f) };
 
 
-    for (int i = 1; i < 80; ++i)
+    for (int i = 1; i <= 25; ++i)
     {
         if (i % 2 == 0)
         {
@@ -1347,6 +1359,12 @@ void CScene_Stage01::InitEvents()
 
 
     m_vEvents.push_back({ 130.f,MON_TYPE::BOSS,MISSILE_PTRN::PTRN1,Vec2(vBackPos.x,  (float)rBackrect.top - 200.f),Vec2((float)vBackPos.x, (float)rBackrect.bottom / 2.f - 300.f),Vec2((float)vBackPos.x, -400.f) });
+
+    constexpr double timeScale = 60.0 / 130.0;
+    for (auto& evt : m_vEvents)
+    {
+        evt.triggerTime *= timeScale;
+    }
 
 }
 
