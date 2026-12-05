@@ -292,11 +292,10 @@ namespace network
         constexpr std::string_view HEX = "0123456789ABCDEF";
 
         std::string result;
-        result.reserve(4);
+        result.reserve(ROOM_CODE_LENGTH);
 
-        for (int digit = 4; digit < 8; ++digit)
+        for (int shift = 28; shift >= 0; shift -= 4)
         {
-            const int shift = (7 - digit) * 4;
             result.push_back(HEX[(value >> shift) & 0xFu]);
         }
 
@@ -306,7 +305,7 @@ namespace network
 
     bool CSessionMgr::DecodeRoomCode(const std::string& code, std::string& outIp)
     {
-        if (code.size() != 4)
+        if (code.size() != ROOM_CODE_LENGTH)
         {
             outIp.clear();
             return false;
@@ -330,9 +329,10 @@ namespace network
             return false;
         }
 
-        std::string result = "192.168.";
-        result += std::to_string((value >> 8) & 0xFFu);
-        result += "." + std::to_string(value & 0xFFu);;
+        std::string result = std::to_string((value >> 24) & 0xFFu);
+        result += "." + std::to_string((value >> 16) & 0xFFu);
+        result += "." + std::to_string((value >> 8) & 0xFFu);
+        result += "." + std::to_string(value & 0xFFu);
         outIp = std::move(result);
         return true;
     }
