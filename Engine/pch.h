@@ -47,3 +47,6 @@ using namespace Gdiplus;
 #include "struct.h"
 #include "func.h"
 
+#if defined(_DEBUG) && defined(_WINDOWS)
+#include "EngineNetworkLog.h"
+#endif

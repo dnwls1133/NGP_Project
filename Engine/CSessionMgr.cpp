@@ -13,7 +13,7 @@
 
 #pragma comment(lib, "Bcrypt.lib")
 
-#define LOG_EVENT
+// #define LOG_EVENT
 
 namespace network
 {
@@ -441,6 +441,9 @@ namespace network
         lastValidReceiveMs = nowMs;
         lastHeartbeatQueuedMs = nowMs;
         state = SessionState::Started;
+#if defined(_DEBUG) && defined(_WINDOWS)
+        StartTrafficLog(nowMs);
+#endif
     }
 
     void CSessionMgr::UpdateHeartbeat()
@@ -453,6 +456,9 @@ namespace network
         if (nowMs - lastValidReceiveMs >= RECEIVE_TIMEOUT_MS)
         {
             lastNetworkEvent = NetworkEvent{ NetworkEventType::Disconnected, peerTcpAddress, WSAETIMEDOUT };
+#if defined(_DEBUG) && defined(_WINDOWS)
+            WriteTrafficSample("heartbeat_timeout", &lastNetworkEvent);
+#endif
 
             network.Shutdown();
             ResetHandshake();
@@ -495,7 +501,12 @@ namespace network
         }
 
         if (state == SessionState::Started)
+        {
+#if defined(_DEBUG) && defined(_WINDOWS)
+            WriteTrafficSample();
+#endif
             UpdateHeartbeat();
+        }
     }
 
     void CSessionMgr::HandleNetworkEvent(const NetworkEvent& event)
@@ -530,10 +541,16 @@ namespace network
         }
 
         case NetworkEventType::Disconnected:
+#if defined(_DEBUG) && defined(_WINDOWS)
+            WriteTrafficSample("peer_disconnected", &event);
+#endif
             state = SessionState::Disconnected;
             break;
 
         case NetworkEventType::Error:
+#if defined(_DEBUG) && defined(_WINDOWS)
+            WriteTrafficSample("network_error", &event);
+#endif
             state = SessionState::Failed;
             break;
         }
@@ -856,6 +873,9 @@ namespace network
         if (state == SessionState::Idle)
             return;
 
+#if defined(_DEBUG) && defined(_WINDOWS)
+        WriteTrafficSample("stop");
+#endif
         network.Shutdown();
         lastNetworkEvent = {};
         state = SessionState::Idle;
@@ -1221,8 +1241,92 @@ namespace network
             protocol::CodecError::NONE
         };
 
+#if defined(_DEBUG) && defined(_WINDOWS)
+        WriteTrafficSample("game_receive_error", &lastNetworkEvent);
+#endif
+
         state = SessionState::Failed;
         gameReceiveQueue.clear();
         network.Shutdown();
     }
+
+#if defined(_DEBUG) && defined(_WINDOWS)
+    void CSessionMgr::StartTrafficLog(std::uint64_t nowMs)
+    {
+        trafficLog = {};
+        trafficLog.active = true;
+        trafficLog.startedMs = nowMs;
+        trafficLog.lastSampleMs = nowMs;
+        trafficLog.start = network.ReadTrafficStats();
+        trafficLog.previous = trafficLog.start;
+
+        WriteEngineNetworkLog(
+            IsHost() ? "[HOST] NET_START" : "[CLIENT] NET_START",
+            " sessionId=", sessionId,
+            " startHostTick=", startInfo.startHostTick);
+    }
+
+    void CSessionMgr::WriteTrafficSample( const char* endReason, const NetworkEvent* event)
+    {
+        if (!trafficLog.active)
+            return;
+
+        const auto nowMs = NowMs();
+        const auto intervalMs = nowMs - trafficLog.lastSampleMs;
+        if (!endReason && intervalMs < 1'000)
+            return;
+
+        const auto stats = network.ReadTrafficStats();
+        const auto* roleText = IsHost() ? "[HOST]" : "[CLIENT]";
+        const auto elapsedMs = nowMs - trafficLog.startedMs;
+
+        ++trafficLog.samples;
+        trafficLog.sendQueueSum += stats.sendQueue;
+        trafficLog.receiveQueueSum += stats.receiveQueue;
+        trafficLog.maxSendQueue = (std::max)(trafficLog.maxSendQueue, stats.sendQueue);
+        trafficLog.maxReceiveQueue = (std::max)(trafficLog.maxReceiveQueue, stats.receiveQueue);
+        trafficLog.maxUdpBytes = (std::max)(trafficLog.maxUdpBytes, stats.maxUdpBytes);
+
+        if (endReason)
+        {
+            trafficLog.active = false;
+
+            WriteEngineNetworkLog(
+                roleText, " NET_SUMMARY",
+                " sessionId=", sessionId,
+                " reason=", endReason,
+                " elapsedMs=", elapsedMs,
+                " tcpTxB=", stats.tcpTxBytes - trafficLog.start.tcpTxBytes,
+                " tcpRxB=", stats.tcpRxBytes - trafficLog.start.tcpRxBytes,
+                " udpTxB=", stats.udpTxBytes - trafficLog.start.udpTxBytes,
+                " udpRxB=", stats.udpRxBytes - trafficLog.start.udpRxBytes,
+                " maxUdpB=", trafficLog.maxUdpBytes,
+                " samples=", trafficLog.samples,
+                " avgSendQueue=", static_cast<double>(trafficLog.sendQueueSum) / trafficLog.samples,
+                " avgReceiveQueue=", static_cast<double>(trafficLog.receiveQueueSum) / trafficLog.samples,
+                " maxSendQueue=", trafficLog.maxSendQueue,
+                " maxReceiveQueue=", trafficLog.maxReceiveQueue,
+                " lastSendQueue=", stats.sendQueue,
+                " lastReceiveQueue=", stats.receiveQueue,
+                " socketError=", event ? event->socketError : 0,
+                " codecError=", event ? static_cast<int>(event->codecError) : 0);
+            return;
+        }
+
+        WriteEngineNetworkLog(
+            roleText, " NET_STATS",
+            " sessionId=", sessionId,
+            " elapsedMs=", elapsedMs,
+            " intervalMs=", intervalMs,
+            " tcpTxB=", stats.tcpTxBytes - trafficLog.previous.tcpTxBytes,
+            " tcpRxB=", stats.tcpRxBytes - trafficLog.previous.tcpRxBytes,
+            " udpTxB=", stats.udpTxBytes - trafficLog.previous.udpTxBytes,
+            " udpRxB=", stats.udpRxBytes - trafficLog.previous.udpRxBytes,
+            " sharedSendQueue=", stats.sendQueue,
+            " sharedReceiveQueue=", stats.receiveQueue);
+
+        trafficLog.previous = stats;
+        trafficLog.lastSampleMs = nowMs;
+    }
+#endif
 }

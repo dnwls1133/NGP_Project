@@ -436,6 +436,9 @@
     <ClInclude Include="CTitleTransition.h">
       <Filter>Engine\04.Object\UI</Filter>
     </ClInclude>
+    <ClInclude Include="EngineNetworkLog.h">
+      <Filter>Defalut</Filter>
+    </ClInclude>
   </ItemGroup>
   <ItemGroup>
     <ResourceCompile Include="Engine.rc">

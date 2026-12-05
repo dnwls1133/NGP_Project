@@ -786,6 +786,9 @@ namespace network
             return;
         }
 
+#if defined(_DEBUG) && defined(_WINDOWS)
+        if (!tcpSendOverride) tcpTxBytes.fetch_add(sent);
+#endif
         tcpSendOffset += static_cast<std::size_t>(sent);
 
         if (tcpSendOffset == frame.size())
@@ -819,6 +822,10 @@ namespace network
             stopRequested.store(true);
             return;
         }
+
+#if defined(_DEBUG) && defined(_WINDOWS)
+        tcpRxBytes.fetch_add(received);
+#endif
 
         const auto receivedTimeMs = static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
 
@@ -892,6 +899,9 @@ namespace network
 
         if (sent == size)
         {
+#if defined(_DEBUG) && defined(_WINDOWS)
+            RecordUdpBytes(udpTxBytes, static_cast<std::size_t>(sent));
+#endif
             udpSendQueue.pop_front();
             return;
         }
@@ -945,6 +955,9 @@ namespace network
                 return;
             }
 
+#if defined(_DEBUG) && defined(_WINDOWS)
+            RecordUdpBytes(udpTxBytes, active.encodedPart.size());
+#endif
             ++active.nextPart;
             active.encodedPart.clear();
         }
@@ -980,6 +993,10 @@ namespace network
 
         const auto byteCount = static_cast<std::size_t>(received);
         const auto receivedTimeMs = static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
+
+#if defined(_DEBUG) && defined(_WINDOWS)
+        RecordUdpBytes(udpRxBytes, byteCount);
+#endif
 
         if (byteCount < protocol::HEADER_BYTES || byteCount > protocol::MAX_UDP_BYTES)
             return;
@@ -1061,4 +1078,38 @@ namespace network
     {
         return std::exchange(pendingSnapshotBatch, std::nullopt);
     }
+
+#if defined(_DEBUG) && defined(_WINDOWS)
+    void CNetworkMgr::RecordUdpBytes( std::atomic<std::uint64_t>& counter, std::size_t bytes)
+    {
+        counter.fetch_add(bytes);
+
+        auto previousMax = maxUdpBytesSinceRead.load();
+        while (bytes > previousMax && !maxUdpBytesSinceRead.compare_exchange_weak(previousMax, bytes)) { }
+    }
+
+    TrafficStats CNetworkMgr::ReadTrafficStats()
+    {
+        TrafficStats stats{};
+        stats.tcpTxBytes = tcpTxBytes.load();
+        stats.tcpRxBytes = tcpRxBytes.load();
+        stats.udpTxBytes = udpTxBytes.load();
+        stats.udpRxBytes = udpRxBytes.load();
+        stats.maxUdpBytes = maxUdpBytesSinceRead.exchange(0);
+
+        {
+            std::lock_guard lock(sendMutex);
+            stats.sendQueue = sendRequestQueue.size();
+            if (pendingSnapshotBatch)
+                stats.sendQueue += pendingSnapshotBatch->batch.parts.size();
+        }
+
+        {
+            std::lock_guard lock(receiveMutex);
+            stats.receiveQueue = recvQueue.size() + networkEventQueue.size();
+        }
+
+        return stats;
+    }
+#endif
 }

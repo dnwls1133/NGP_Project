@@ -151,5 +151,27 @@ namespace network
 
         std::uint64_t lastValidReceiveMs = 0;
         std::uint64_t lastHeartbeatQueuedMs = 0;
+
+#if defined(_DEBUG) && defined(_WINDOWS)
+        struct TrafficLogState
+        {
+            bool active = false;
+            std::uint64_t startedMs = 0;
+            std::uint64_t lastSampleMs = 0;
+            TrafficStats start{};
+            TrafficStats previous{};
+            std::size_t samples = 0;
+            std::uint64_t sendQueueSum = 0;
+            std::uint64_t receiveQueueSum = 0;
+            std::size_t maxSendQueue = 0;
+            std::size_t maxReceiveQueue = 0;
+            std::size_t maxUdpBytes = 0;
+        };
+
+        TrafficLogState trafficLog{};
+
+        void StartTrafficLog(std::uint64_t nowMs);
+        void WriteTrafficSample(const char* endReason = nullptr, const NetworkEvent* event = nullptr);
+#endif
     };
 }

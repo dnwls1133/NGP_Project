@@ -83,6 +83,16 @@ namespace network
 
         static constexpr std::size_t MAX_SEND_REQUESTS = net::MAX_SEND_QUEUE_ENTRIES;
 
+#if defined(_DEBUG) && defined(_WINDOWS)
+        std::atomic<std::uint64_t> tcpTxBytes{ 0 };
+        std::atomic<std::uint64_t> tcpRxBytes{ 0 };
+        std::atomic<std::uint64_t> udpTxBytes{ 0 };
+        std::atomic<std::uint64_t> udpRxBytes{ 0 };
+        std::atomic<std::size_t> maxUdpBytesSinceRead{ 0 };
+
+        void RecordUdpBytes(std::atomic<std::uint64_t>& counter, std::size_t bytes);
+#endif
+
     public:
         void Shutdown();
 
@@ -102,6 +112,10 @@ namespace network
         bool TryPopEvent(NetworkEvent& out);
 
         bool FindLocalIpv4(std::string& outIp) const;
+
+#if defined(_DEBUG) && defined(_WINDOWS)
+        TrafficStats ReadTrafficStats();
+#endif
 
     private:
         static int SendSnapshotPart(SOCKET socket, const sockaddr_in& destination, const std::vector<std::uint8_t>& bytes);

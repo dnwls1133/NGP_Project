@@ -242,22 +242,24 @@ void CScene_Stage01::SendMatchResultOnce(protocol::MatchOutcome outcome)
     const auto sendResult = session.EnqueueSend(net::Channel::Tcp, message);
     if (sendResult == net::SendResult::Queued) {
         m_bResultSent = true;
-#ifdef _DEBUG
-        std::cout << "[HOST] RESULT confirmed"
-            << ", sessionId=" << message.header.sessionId
-            << ", hostTick=" << message.header.hostTick
-            << ", eventId=" << result.eventId
-            << ", outcome=" << (result.outcome == protocol::MatchOutcome::VICTORY ? "VICTORY" : "DEFEAT")
-            << ", finalTeamScore=" << result.finalTeamScore << '\n';
+#if defined(_DEBUG) && defined(_WINDOWS)
+        network::WriteEngineNetworkLog(
+            "[HOST] RESULT queued",
+            " sessionId=", message.header.sessionId,
+            " hostTick=", message.header.hostTick,
+            " eventId=", result.eventId,
+            " outcome=", result.outcome == protocol::MatchOutcome::VICTORY ? "VICTORY" : "DEFEAT",
+            " finalTeamScore=", result.finalTeamScore);
 #endif
     }
-#ifdef _DEBUG
+#if defined(_DEBUG) && defined(_WINDOWS)
     else {
-        std::cerr << "[HOST] RESULT enqueue failed"
-            << ", sessionId=" << message.header.sessionId
-            << ", hostTick=" << message.header.hostTick
-            << ", eventId=" << result.eventId
-            << ", sendResult=" << static_cast<int>(sendResult) << '\n';
+        network::WriteEngineNetworkLog(
+            "[HOST] RESULT enqueue failed",
+            ", sessionId=", message.header.sessionId,
+            ", hostTick=", message.header.hostTick,
+            ", eventId=", result.eventId,
+            ", sendResult=", static_cast<int>(sendResult));
     }
 #endif
 }
@@ -342,6 +344,19 @@ void CScene_Stage01::update()
             if (result == net::SendResult::Queued)
             {
                 m_nextSpawnEventId = spawn.eventId;
+
+#if defined(_DEBUG) && defined(_WINDOWS)
+                if (spawn.kind == protocol::NetObjectKind::MONSTER &&
+                    spawn.subType == static_cast<std::uint8_t>(MON_TYPE::BOSS))
+                {
+                    network::WriteEngineNetworkLog(
+                        "[HOST] BOSS_SPAWN queued",
+                        " sessionId=", session.GetSessionId(),
+                        " hostTick=", m_hostTick,
+                        " objectId=", spawn.objectId,
+                        " eventId=", spawn.eventId);
+                }
+#endif
             }
             else if (result == net::SendResult::QueueFull)
             {
@@ -748,6 +763,18 @@ void CScene_Stage01::update()
                             pMon->SetConfirmedHP(static_cast<float>(spawn.hp));
                             pMon->SetName(L"Monster");
                             AddObject(pMon, GROUP_TYPE::MONSTER);
+
+#if defined(_DEBUG) && defined(_WINDOWS)
+                            if (spawn.subType == static_cast<std::uint8_t>(MON_TYPE::BOSS))
+                            {
+                                network::WriteEngineNetworkLog(
+                                    "[CLIENT] BOSS_SPAWN applied",
+                                    " sessionId=", header.sessionId,
+                                    " hostTick=", header.hostTick,
+                                    " objectId=", spawn.objectId,
+                                    " eventId=", spawn.eventId);
+                            }
+#endif
                         }
                     }
                     continue;
@@ -910,13 +937,14 @@ void CScene_Stage01::update()
                 {
                     CRankMgr::GetInst()->CurrentRanking.Score = static_cast<int>(result.finalTeamScore);
 
-#ifdef _DEBUG
-                    std::cout << "[CLIENT] RESULT applied"
-                        << ", sessionId=" << header.sessionId
-                        << ", hostTick=" << header.hostTick
-                        << ", eventId=" << result.eventId
-                        << ", outcome=" << (result.outcome == protocol::MatchOutcome::VICTORY ? "VICTORY" : "DEFEAT")
-                        << ", finalTeamScore=" << result.finalTeamScore << '\n';
+#if defined(_DEBUG) && defined(_WINDOWS)
+                    network::WriteEngineNetworkLog(
+                        "[CLIENT] RESULT applied",
+                        " sessionId=", header.sessionId,
+                        " hostTick=", header.hostTick,
+                        " eventId=", result.eventId,
+                        " outcome=", result.outcome == protocol::MatchOutcome::VICTORY ? "VICTORY" : "DEFEAT",
+                        " finalTeamScore=", result.finalTeamScore);
 #endif
 
                     if (result.outcome == protocol::MatchOutcome::DEFEAT)
@@ -952,7 +980,7 @@ void CScene_Stage01::render(HDC _dc)
         , (int)resolution.x
         , (int)resolution.y);
 
-    for (CTexture* card : {m_pClearCard, m_pFailCard})
+    for (CTexture* card : { m_pClearCard, m_pFailCard })
     {
         if (!card)
             continue;
@@ -961,7 +989,7 @@ void CScene_Stage01::render(HDC _dc)
         const auto height = static_cast<LONG>(card->Height());
         const auto x = static_cast<LONG>(resolution.x / 2.f - width / 2);
         const auto y = static_cast<LONG>(resolution.y / 2.f - height / 2);
-        card->DrawOutlined(_dc, RECT{x, y, x + width, y + height}, RECT{0, 0, width, height});
+        card->DrawOutlined(_dc, RECT{ x, y, x + width, y + height }, RECT{ 0, 0, width, height });
     }
 
     float exitFadeAlpha = 0.f;
