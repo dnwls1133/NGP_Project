@@ -269,6 +269,7 @@ namespace network_mgr_test
         constexpr std::uint8_t CONCURRENT_PART_COUNT = 16;
         constexpr int CONCURRENT_BATCH_BURST = 8;
         constexpr std::uint32_t CONCURRENT_MAX_TICK = 10'000;
+        constexpr std::uint32_t CONCURRENT_FINAL_TICK = CONCURRENT_MAX_TICK + 1;
 
         struct ConcurrentStatistics
         {
@@ -683,7 +684,7 @@ namespace network_mgr_test
             const auto now = std::chrono::steady_clock::now();
             if (sampleName != nullptr || now - statistics.lastQueueLogAt >= 250ms)
             {
-                const auto elapsedMs = std::chrono::duration_cast<std::chrono::milliseconds>( now - statistics.queueStartedAt).count();
+                const auto elapsedMs = std::chrono::duration_cast<std::chrono::milliseconds>(now - statistics.queueStartedAt).count();
 
                 std::cout << "[STATS] Shared queues"
                     << ", sample=" << (sampleName != nullptr ? sampleName : "periodic")
@@ -969,6 +970,18 @@ namespace network_mgr_test
             if (!ObserveConcurrentQueues(mgr, statistics, "load-stopped"))
                 return false;
 
+            const auto finalBatch = MakeSnapshotBatch(CONCURRENT_FINAL_TICK, CONCURRENT_PART_COUNT, sessionId);
+            const auto finalResult = mgr.EnqueueSnapshotBatch(finalBatch);
+
+            if (finalResult != net::SendResult::Queued &&
+                finalResult != net::SendResult::ReplacedPending)
+            {
+                std::cerr << "[FAIL] Queue final Q01 snapshot"
+                    << ", finalTick=" << CONCURRENT_FINAL_TICK
+                    << ", sendResult=" << static_cast<int>(finalResult) << '\n';
+                return false;
+            }
+
             // TCP 데이터 전부를 확인한 뒤 종료 표식을 보낸다.
             constexpr auto END_SEQUENCE = QUEUE_TEST_MESSAGE_COUNT + 1;
 
@@ -1006,7 +1019,7 @@ namespace network_mgr_test
 
             std::uint32_t tcpCount = 0;
             bool completionReceived = false;
-            auto completionAt = std::chrono::steady_clock::now();
+            std::size_t finalPartCount = 0;
 
             constexpr auto END_SEQUENCE = QUEUE_TEST_MESSAGE_COUNT + 1;
 
@@ -1051,7 +1064,6 @@ namespace network_mgr_test
                             }
 
                             completionReceived = true;
-                            completionAt = std::chrono::steady_clock::now();
                             continue;
                         }
 
@@ -1084,7 +1096,7 @@ namespace network_mgr_test
                     if (!part ||
                         message.header.type != MessageType::STATE_SNAPSHOT ||
                         message.header.hostTick == 0 ||
-                        message.header.hostTick > CONCURRENT_MAX_TICK ||
+                        message.header.hostTick > CONCURRENT_FINAL_TICK ||
                         part->partCount != CONCURRENT_PART_COUNT ||
                         part->partIndex >= CONCURRENT_PART_COUNT)
                     {
@@ -1101,20 +1113,29 @@ namespace network_mgr_test
                         return PollResult::Failed;
                     }
 
-                    statistics.receivedParts.emplace(message.header.hostTick, part->partIndex);
+                    const bool inserted = statistics.receivedParts.emplace(message.header.hostTick, part->partIndex).second;
+
+                    if (inserted && message.header.hostTick == CONCURRENT_FINAL_TICK)
+                        ++finalPartCount;
                 }
 
-                // TCP와 UDP 도착 순서는 독립적이므로 종료 표식 뒤에도 잠시 수신한다.
-                const bool drainedAfterCompletion = completionReceived && std::chrono::steady_clock::now() - completionAt >= 200ms;
-
-                if (drainedAfterCompletion && statistics.receivedParts.size() >= CONCURRENT_PART_COUNT)
-                    return PollResult::Passed;
-
-                return PollResult::Pending;
+                return completionReceived && finalPartCount == CONCURRENT_PART_COUNT ? PollResult::Passed : PollResult::Pending;
                 });
 
             if (!receivedAll)
+            {
+                std::cerr << "[FAIL] Q01 completion incomplete"
+                    << ", tcpMarkerReceived=" << completionReceived
+                    << ", finalTick=" << CONCURRENT_FINAL_TICK
+                    << ", parts=" << finalPartCount << '/'
+                    << static_cast<unsigned int>(CONCURRENT_PART_COUNT) << '\n';
                 return false;
+            }
+
+            std::cout << "[PASS] Final Q01 snapshot received"
+                << ", finalTick=" << CONCURRENT_FINAL_TICK
+                << ", parts=" << finalPartCount << '/'
+                << static_cast<unsigned int>(CONCURRENT_PART_COUNT) << '\n';
 
             if (!ObserveConcurrentQueues(mgr, statistics, "before-completion-ack"))
                 return false;
