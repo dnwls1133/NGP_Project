@@ -89,6 +89,7 @@ namespace
             << "  NetHarness.exe session-client <ip> [--heartbeat|--heartbeat-silent]\n"
             << "  NetHarness.exe session-bad-token-client <ip>\n"
             << "  NetHarness.exe session-room-test\n"
+            << "  NetHarness.exe session-reset-test\n"
             << "  NetHarness.exe session-retry-client <ip>\n"
             << "  NetHarness.exe session-connect-failure-client <ip>\n"
             << "  NetHarness.exe flow-host\n"
@@ -375,6 +376,7 @@ namespace
             { "session-client", 3, 4, [](int count, char** args) { return RunSessionCommand(false, count, args); } },
             { "session-bad-token-client", 3, 3, [](int, char** args) { return RunSessionBadTokenClient(args[2], TCP_PORT, UDP_PORT) ? 0 : 1; } },
             { "session-room-test", 2, 2, [](int, char**) { return RunSessionRoomLifecycle(TCP_PORT, UDP_PORT) ? 0 : 1; } },
+            { "session-reset-test", 2, 2, [](int, char**) { return RunSessionReset(TCP_PORT, UDP_PORT) ? 0 : 1; } },
             { "session-retry-client", 3, 3, [](int, char** args) { return RunSessionApproval(false, args[2], TCP_PORT, UDP_PORT, SessionJoinTest::InvalidIp) ? 0 : 1; } },
             { "session-connect-failure-client", 3, 3, [](int, char** args) { return RunSessionApproval(false, args[2], TCP_PORT, UDP_PORT, SessionJoinTest::ConnectionRefused) ? 0 : 1; } },
             { "flow-host", 2, 2, [](int, char**) { return Run(true, "", TCP_PORT, UDP_PORT, TestMode::GameFlow) ? 0 : 1; } },
