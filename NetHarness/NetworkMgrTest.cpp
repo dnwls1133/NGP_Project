@@ -6,8 +6,10 @@
 #include "../net/SendContract.h"
 #include "TcpTestSupport.h"
 #include "GameFlowTest.h"
+#include "SessionDataTest.h"
 
 #include <ws2tcpip.h>
+#include <algorithm>
 #include <chrono>
 #include <iostream>
 #include <thread>
@@ -19,6 +21,23 @@ namespace network
 {
     struct SnapshotBatchTestAccess
     {
+        template<typename Test>
+        static bool WithLocalPeers(Test&& test)
+        {
+            CNetworkMgr host;
+            CNetworkMgr client;
+            return std::forward<Test>(test)(host, client);
+        }
+
+        static std::size_t CountReceived(CNetworkMgr& mgr, protocol::MessageType type, std::uint32_t sessionId)
+        {
+            std::lock_guard lock(mgr.receiveMutex);
+            return static_cast<std::size_t>(std::count_if(mgr.recvQueue.begin(), mgr.recvQueue.end(),
+                [type, sessionId](const ReceivedMessage& received) {
+                    return received.message.header.type == type && received.message.header.sessionId == sessionId;
+                }));
+        }
+
         template<typename Test>
         static bool WithConnectedHost(Test&& test)
         {
@@ -140,6 +159,33 @@ namespace network
             && !mgr.stopRequested.load() && !mgr.TryPopEvent(event);
         }
 
+        struct SendByteTotals
+        {
+            std::uint64_t tcpBytes = 0;
+            std::uint64_t snapshotUdpBytes = 0;
+        };
+
+        static void InstallSendMeasurement(CNetworkMgr& mgr, SendByteTotals& totals)
+        {
+            mgr.tcpSendOverride = [&totals](SOCKET socket, const char* data, int size) -> int {
+                const int sent = send(socket, data, size, 0);
+                if (sent > 0)
+                    totals.tcpBytes += static_cast<std::uint64_t>(sent);
+
+                return sent;
+                };
+
+            mgr.snapshotSendOverride = [&totals](
+                SOCKET socket, const sockaddr_in& destination,
+                const std::vector<std::uint8_t>& bytes) -> int {
+                    const int error = CNetworkMgr::SendSnapshotPart(socket, destination, bytes);
+                    if (error == 0)
+                        totals.snapshotUdpBytes += bytes.size();
+
+                    return error;
+                };
+        }
+
         static void InstallStopTestSender(CNetworkMgr& mgr, bool udp, std::atomic<bool>& paused)
         {
             if (udp)
@@ -168,7 +214,7 @@ namespace network
                 };
         }
 
-        static void ClearStopTestSender(CNetworkMgr& mgr)
+        static void ClearSendOverrides(CNetworkMgr& mgr)
         {
             mgr.tcpSendOverride = {};
             mgr.snapshotSendOverride = {};
@@ -223,6 +269,7 @@ namespace network_mgr_test
         constexpr std::uint8_t CONCURRENT_PART_COUNT = 16;
         constexpr int CONCURRENT_BATCH_BURST = 8;
         constexpr std::uint32_t CONCURRENT_MAX_TICK = 10'000;
+        constexpr std::uint32_t CONCURRENT_FINAL_TICK = CONCURRENT_MAX_TICK + 1;
 
         struct ConcurrentStatistics
         {
@@ -234,7 +281,8 @@ namespace network_mgr_test
 
             std::size_t maxSharedSend = 0;
             std::size_t maxSharedReceive = 0;
-
+            std::chrono::steady_clock::time_point queueStartedAt = std::chrono::steady_clock::now();
+            std::chrono::steady_clock::time_point lastQueueLogAt = queueStartedAt;
             std::set<std::pair<std::uint32_t, std::uint8_t>> receivedParts;
         };
 
@@ -619,12 +667,11 @@ namespace network_mgr_test
             return MakeMessage(MessageType::HEARTBEAT, protocol::HeartbeatPayload{}, static_cast<std::uint32_t>(protocol::HEADER_BYTES), sessionId, sequence);
         }
 
-        bool ObserveConcurrentQueues(CNetworkMgr& mgr, ConcurrentStatistics& statistics)
+        bool ObserveConcurrentQueues(CNetworkMgr& mgr, ConcurrentStatistics& statistics, const char* sampleName = nullptr)
         {
             const auto [sendCount, receiveCount] = network::SnapshotBatchTestAccess::ReadSharedQueueSizes(mgr);
 
             statistics.maxSharedSend = (std::max)(statistics.maxSharedSend, sendCount);
-
             statistics.maxSharedReceive = (std::max)(statistics.maxSharedReceive, receiveCount);
 
             if (sendCount > net::MAX_SEND_QUEUE_ENTRIES || receiveCount > net::MAX_RECV_QUEUE_ENTRIES)
@@ -632,6 +679,20 @@ namespace network_mgr_test
                 std::cerr << "[FAIL] Shared queue limit exceeded" << ", send=" << sendCount << ", receive=" << receiveCount << '\n';
 
                 return false;
+            }
+
+            const auto now = std::chrono::steady_clock::now();
+            if (sampleName != nullptr || now - statistics.lastQueueLogAt >= 250ms)
+            {
+                const auto elapsedMs = std::chrono::duration_cast<std::chrono::milliseconds>(now - statistics.queueStartedAt).count();
+
+                std::cout << "[STATS] Shared queues"
+                    << ", sample=" << (sampleName != nullptr ? sampleName : "periodic")
+                    << ", elapsedMs=" << elapsedMs
+                    << ", sendQueue=" << sendCount
+                    << ", receiveQueue=" << receiveCount << '\n';
+
+                statistics.lastQueueLogAt = now;
             }
 
             return true;
@@ -865,7 +926,7 @@ namespace network_mgr_test
 
             const bool passed = exercise();
             mgr.Shutdown();
-            Access::ClearStopTestSender(mgr);
+            Access::ClearSendOverrides(mgr);
 
             if (!passed)
                 return false;
@@ -883,6 +944,9 @@ namespace network_mgr_test
         bool RunConcurrentSender(CNetworkMgr& mgr, const sockaddr_in& tcpPeer, std::uint32_t sessionId)
         {
             ConcurrentStatistics statistics{};
+
+            if (!ObserveConcurrentQueues(mgr, statistics, "load-start"))
+                return false;
 
             for (std::uint32_t first = 1; first <= QUEUE_TEST_MESSAGE_COUNT; first += QUEUE_TEST_BATCH_SIZE)
             {
@@ -903,6 +967,21 @@ namespace network_mgr_test
                 }
             }
 
+            if (!ObserveConcurrentQueues(mgr, statistics, "load-stopped"))
+                return false;
+
+            const auto finalBatch = MakeSnapshotBatch(CONCURRENT_FINAL_TICK, CONCURRENT_PART_COUNT, sessionId);
+            const auto finalResult = mgr.EnqueueSnapshotBatch(finalBatch);
+
+            if (finalResult != net::SendResult::Queued &&
+                finalResult != net::SendResult::ReplacedPending)
+            {
+                std::cerr << "[FAIL] Queue final Q01 snapshot"
+                    << ", finalTick=" << CONCURRENT_FINAL_TICK
+                    << ", sendResult=" << static_cast<int>(finalResult) << '\n';
+                return false;
+            }
+
             // TCP 데이터 전부를 확인한 뒤 종료 표식을 보낸다.
             constexpr auto END_SEQUENCE = QUEUE_TEST_MESSAGE_COUNT + 1;
 
@@ -911,6 +990,9 @@ namespace network_mgr_test
 
             // 종료 표식 이후에는 새 배치를 만들지 않는다.
             if (!WaitForConcurrentAck(mgr, tcpPeer, sessionId, END_SEQUENCE, false, statistics))
+                return false;
+
+            if (!ObserveConcurrentQueues(mgr, statistics, "completion-ack-received"))
                 return false;
 
             if (statistics.replacedBatches == 0)
@@ -932,9 +1014,12 @@ namespace network_mgr_test
         {
             ConcurrentStatistics statistics{};
 
+            if (!ObserveConcurrentQueues(mgr, statistics, "load-start"))
+                return false;
+
             std::uint32_t tcpCount = 0;
             bool completionReceived = false;
-            auto completionAt = std::chrono::steady_clock::now();
+            std::size_t finalPartCount = 0;
 
             constexpr auto END_SEQUENCE = QUEUE_TEST_MESSAGE_COUNT + 1;
 
@@ -979,7 +1064,6 @@ namespace network_mgr_test
                             }
 
                             completionReceived = true;
-                            completionAt = std::chrono::steady_clock::now();
                             continue;
                         }
 
@@ -1012,7 +1096,7 @@ namespace network_mgr_test
                     if (!part ||
                         message.header.type != MessageType::STATE_SNAPSHOT ||
                         message.header.hostTick == 0 ||
-                        message.header.hostTick > CONCURRENT_MAX_TICK ||
+                        message.header.hostTick > CONCURRENT_FINAL_TICK ||
                         part->partCount != CONCURRENT_PART_COUNT ||
                         part->partIndex >= CONCURRENT_PART_COUNT)
                     {
@@ -1029,19 +1113,31 @@ namespace network_mgr_test
                         return PollResult::Failed;
                     }
 
-                    statistics.receivedParts.emplace(message.header.hostTick, part->partIndex);
+                    const bool inserted = statistics.receivedParts.emplace(message.header.hostTick, part->partIndex).second;
+
+                    if (inserted && message.header.hostTick == CONCURRENT_FINAL_TICK)
+                        ++finalPartCount;
                 }
 
-                // TCP와 UDP 도착 순서는 독립적이므로 종료 표식 뒤에도 잠시 수신한다.
-                const bool drainedAfterCompletion = completionReceived && std::chrono::steady_clock::now() - completionAt >= 200ms;
-
-                if (drainedAfterCompletion && statistics.receivedParts.size() >= CONCURRENT_PART_COUNT)
-                    return PollResult::Passed;
-
-                return PollResult::Pending;
+                return completionReceived && finalPartCount == CONCURRENT_PART_COUNT ? PollResult::Passed : PollResult::Pending;
                 });
 
             if (!receivedAll)
+            {
+                std::cerr << "[FAIL] Q01 completion incomplete"
+                    << ", tcpMarkerReceived=" << completionReceived
+                    << ", finalTick=" << CONCURRENT_FINAL_TICK
+                    << ", parts=" << finalPartCount << '/'
+                    << static_cast<unsigned int>(CONCURRENT_PART_COUNT) << '\n';
+                return false;
+            }
+
+            std::cout << "[PASS] Final Q01 snapshot received"
+                << ", finalTick=" << CONCURRENT_FINAL_TICK
+                << ", parts=" << finalPartCount << '/'
+                << static_cast<unsigned int>(CONCURRENT_PART_COUNT) << '\n';
+
+            if (!ObserveConcurrentQueues(mgr, statistics, "before-completion-ack"))
                 return false;
 
             if (!CheckQueued(mgr.EnqueueSend(net::Channel::Tcp, MakeConcurrentHeartbeat(sessionId, END_SEQUENCE)), "Queue Q01 completion ACK"))
@@ -1825,6 +1921,131 @@ namespace network_mgr_test
         return true;
     }
 
+    bool RunSessionReset(unsigned short tcpPort, unsigned short udpPort)
+    {
+        using network::CSessionMgr;
+        using network::SessionState;
+        using Access = network::SnapshotBatchTestAccess;
+
+        const bool passed = Access::WithLocalPeers([&](CNetworkMgr& hostNetwork, CNetworkMgr& clientNetwork) {
+            CSessionMgr host(hostNetwork);
+            CSessionMgr client(clientNetwork);
+
+            const auto check = [](bool condition, const char* step) {
+                auto& out = condition ? std::cout : std::cerr;
+                out << (condition ? "[PASS] " : "[FAIL] ") << step << '\n';
+                return condition;
+                };
+
+            const auto startRound = [&](const char* step) {
+                if (!CheckRequest(host.StartHost(tcpPort, udpPort), "Start host") ||
+                    !WaitForSessionState(host, SessionState::Listening, "Host listening", 5s) ||
+                    !CheckRequest(client.StartClient("127.0.0.1", tcpPort, udpPort), "Start client"))
+                    return false;
+
+                bool hostReadyRequested = false;
+                bool clientReadyRequested = false;
+                const auto failed = [](SessionState state) {
+                    return state == SessionState::Failed || state == SessionState::Disconnected || state == SessionState::Rejected;
+                    };
+
+                return WaitFor(step, 10s, [&] {
+
+                    host.Update();
+                    client.Update();
+
+                    if (failed(host.GetState()) || failed(client.GetState()) || !session_data_test::AdvanceSession(host, hostReadyRequested) || !session_data_test::AdvanceSession(client, clientReadyRequested))
+                        return PollResult::Failed;
+
+                    return (host.GetState() == SessionState::Started && client.GetState() == SessionState::Started) ? PollResult::Passed : PollResult::Pending;
+                    });
+                };
+
+            const auto waitForReceived = [&](MessageType type, std::uint32_t sessionId, std::size_t count, const char* step) {
+                return WaitFor(step, 3s, [&] {
+                    return Access::CountReceived(clientNetwork, type, sessionId) >= count ? PollResult::Passed : PollResult::Pending;
+                    });
+                };
+
+            if (!startRound("Session A started on both peers"))
+                return false;
+
+            const auto sessionA = host.GetSessionId();
+            if (!check(sessionA != 0 && client.GetSessionId() == sessionA, "Session A IDs match"))
+                return false;
+
+            protocol::SpawnPayload spawn{};
+            spawn.eventId = 1;
+            spawn.objectId = 101;
+            auto pendingSpawn = spawn;
+            pendingSpawn.eventId = 2;
+            pendingSpawn.objectId = 102;
+            const auto startTickA = host.GetStartInfo().startHostTick;
+            if (!CheckQueued(host.SendSpawn(spawn, startTickA), "Queue first Session A SPAWN") ||
+                !CheckQueued(host.SendSpawn(pendingSpawn, startTickA), "Queue pending Session A SPAWN") ||
+                !waitForReceived(MessageType::SPAWN, sessionA, 2, "Both Session A events reached the client"))
+                return false;
+
+            client.Update();
+            protocol::SpawnPayload receivedSpawn{};
+            protocol::PacketHeader header{};
+            if (!check(client.TryReceiveSpawn(receivedSpawn, header) && receivedSpawn == spawn && header.sessionId == sessionA && Access::CountReceived(clientNetwork, MessageType::SPAWN, sessionA) == 0, "Session A consumed the first event and left the second in its game queue"))
+                return false;
+
+            client.Stop();
+            if (!WaitForSessionState(host, SessionState::Disconnected, "Host detected Session A disconnect", 5s))
+                return false;
+            host.Stop();
+
+            if (!check(host.GetState() == SessionState::Idle && client.GetState() == SessionState::Idle &&
+                host.GetSessionId() == 0 && client.GetSessionId() == 0, "Stop reset both peers to Idle") ||
+                !startRound("Session B started on the same ports"))
+                return false;
+
+            const auto sessionB = host.GetSessionId();
+            ReceivedMessage unexpected{};
+            if (!check(sessionB != 0 && sessionB != sessionA && client.GetSessionId() == sessionB,
+                "Session B has a new matching session ID") ||
+                !check(!client.TryReceiveGame(unexpected), "Session B game queue has no pending Session A event"))
+                return false;
+
+            const auto snapshotTick = host.GetStartInfo().startHostTick + 3;
+            const auto currentBatch = MakeSnapshotBatch(snapshotTick, 1, sessionB);
+            auto staleBatch = currentBatch;
+            staleBatch.parts.front().header.sessionId = sessionA;
+
+            if (!CheckQueued(hostNetwork.EnqueueSnapshotBatch(staleBatch), "Send old-session snapshot over Session B UDP socket") ||
+                !waitForReceived(MessageType::STATE_SNAPSHOT, sessionA, 1, "Old-session snapshot reached the client transport"))
+                return false;
+
+            client.Update();
+            if (!check(client.GetState() == SessionState::Started && !client.TryReceiveGame(unexpected),
+                "Client rejected the old session ID") ||
+                !CheckQueued(host.EnqueueSnapshotBatch(currentBatch), "Queue current-session snapshot") ||
+                !waitForReceived(MessageType::STATE_SNAPSHOT, sessionB, 1, "Current-session snapshot reached the client transport"))
+                return false;
+
+            client.Update();
+            protocol::StateSnapshotPayload snapshot{};
+            const auto& expectedSnapshot = std::get<protocol::StateSnapshotPayload>(currentBatch.parts.front().payload);
+            if (!check(client.TryReceiveSnapshot(snapshot, header) && header.sessionId == sessionB && snapshot == expectedSnapshot,
+                "Client accepted the current session snapshot"))
+                return false;
+
+            spawn.objectId = 201;
+            if (!CheckQueued(host.SendSpawn(spawn, snapshotTick), "Reuse Session A event ID in Session B") ||
+                !waitForReceived(MessageType::SPAWN, sessionB, 1, "Reused event ID reached the client transport"))
+                return false;
+
+            client.Update();
+            return check(client.TryReceiveSpawn(receivedSpawn, header) && header.sessionId == sessionB &&
+                receivedSpawn == spawn && !client.TryReceiveGame(unexpected), "Client accepted the reused event ID once in Session B");
+            });
+
+        std::cout << (passed ? "[SUITE] PASS\n" : "[SUITE] FAIL\n");
+        return passed;
+    }
+
     bool RunSessionBadTokenClient(const std::string& hostIp, unsigned short tcpPort, unsigned short udpPort)
     {
         auto& mgr = *CNetworkMgr::GetInst();
@@ -2026,8 +2247,25 @@ namespace network_mgr_test
 
             std::cout << "\n=== CNetworkMgr 시험 " << round << " ===\n";
 
+            using Access = network::SnapshotBatchTestAccess;
+
+            Access::SendByteTotals sendBytes{};
+            const bool measureSend = host && mode == TestMode::Concurrent;
+
+            if (measureSend)
+                Access::InstallSendMeasurement(mgr, sendBytes);
+
             const bool passed = RunRound(mgr, host, hostIp, tcpPort, udpPort, round, mode);
             mgr.Shutdown();
+
+            if (measureSend)
+            {
+                Access::ClearSendOverrides(mgr);
+
+                std::cout << "[STATS] Socket send bytes"
+                    << ", tcp=" << sendBytes.tcpBytes
+                    << ", snapshotUdp=" << sendBytes.snapshotUdpBytes << '\n';
+            }
 
             if (!passed)
                 return false;
