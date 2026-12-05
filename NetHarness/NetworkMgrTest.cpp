@@ -280,7 +280,8 @@ namespace network_mgr_test
 
             std::size_t maxSharedSend = 0;
             std::size_t maxSharedReceive = 0;
-
+            std::chrono::steady_clock::time_point queueStartedAt = std::chrono::steady_clock::now();
+            std::chrono::steady_clock::time_point lastQueueLogAt = queueStartedAt;
             std::set<std::pair<std::uint32_t, std::uint8_t>> receivedParts;
         };
 
@@ -665,12 +666,11 @@ namespace network_mgr_test
             return MakeMessage(MessageType::HEARTBEAT, protocol::HeartbeatPayload{}, static_cast<std::uint32_t>(protocol::HEADER_BYTES), sessionId, sequence);
         }
 
-        bool ObserveConcurrentQueues(CNetworkMgr& mgr, ConcurrentStatistics& statistics)
+        bool ObserveConcurrentQueues(CNetworkMgr& mgr, ConcurrentStatistics& statistics, const char* sampleName = nullptr)
         {
             const auto [sendCount, receiveCount] = network::SnapshotBatchTestAccess::ReadSharedQueueSizes(mgr);
 
             statistics.maxSharedSend = (std::max)(statistics.maxSharedSend, sendCount);
-
             statistics.maxSharedReceive = (std::max)(statistics.maxSharedReceive, receiveCount);
 
             if (sendCount > net::MAX_SEND_QUEUE_ENTRIES || receiveCount > net::MAX_RECV_QUEUE_ENTRIES)
@@ -678,6 +678,20 @@ namespace network_mgr_test
                 std::cerr << "[FAIL] Shared queue limit exceeded" << ", send=" << sendCount << ", receive=" << receiveCount << '\n';
 
                 return false;
+            }
+
+            const auto now = std::chrono::steady_clock::now();
+            if (sampleName != nullptr || now - statistics.lastQueueLogAt >= 250ms)
+            {
+                const auto elapsedMs = std::chrono::duration_cast<std::chrono::milliseconds>( now - statistics.queueStartedAt).count();
+
+                std::cout << "[STATS] Shared queues"
+                    << ", sample=" << (sampleName != nullptr ? sampleName : "periodic")
+                    << ", elapsedMs=" << elapsedMs
+                    << ", sendQueue=" << sendCount
+                    << ", receiveQueue=" << receiveCount << '\n';
+
+                statistics.lastQueueLogAt = now;
             }
 
             return true;
@@ -930,6 +944,9 @@ namespace network_mgr_test
         {
             ConcurrentStatistics statistics{};
 
+            if (!ObserveConcurrentQueues(mgr, statistics, "load-start"))
+                return false;
+
             for (std::uint32_t first = 1; first <= QUEUE_TEST_MESSAGE_COUNT; first += QUEUE_TEST_BATCH_SIZE)
             {
                 const std::uint32_t last = first + QUEUE_TEST_BATCH_SIZE - 1;
@@ -949,6 +966,9 @@ namespace network_mgr_test
                 }
             }
 
+            if (!ObserveConcurrentQueues(mgr, statistics, "load-stopped"))
+                return false;
+
             // TCP 데이터 전부를 확인한 뒤 종료 표식을 보낸다.
             constexpr auto END_SEQUENCE = QUEUE_TEST_MESSAGE_COUNT + 1;
 
@@ -957,6 +977,9 @@ namespace network_mgr_test
 
             // 종료 표식 이후에는 새 배치를 만들지 않는다.
             if (!WaitForConcurrentAck(mgr, tcpPeer, sessionId, END_SEQUENCE, false, statistics))
+                return false;
+
+            if (!ObserveConcurrentQueues(mgr, statistics, "completion-ack-received"))
                 return false;
 
             if (statistics.replacedBatches == 0)
@@ -977,6 +1000,9 @@ namespace network_mgr_test
         bool RunConcurrentReceiver(CNetworkMgr& mgr, const sockaddr_in& tcpPeer, const sockaddr_in& udpPeer, std::uint32_t sessionId)
         {
             ConcurrentStatistics statistics{};
+
+            if (!ObserveConcurrentQueues(mgr, statistics, "load-start"))
+                return false;
 
             std::uint32_t tcpCount = 0;
             bool completionReceived = false;
@@ -1088,6 +1114,9 @@ namespace network_mgr_test
                 });
 
             if (!receivedAll)
+                return false;
+
+            if (!ObserveConcurrentQueues(mgr, statistics, "before-completion-ack"))
                 return false;
 
             if (!CheckQueued(mgr.EnqueueSend(net::Channel::Tcp, MakeConcurrentHeartbeat(sessionId, END_SEQUENCE)), "Queue Q01 completion ACK"))
