@@ -3,6 +3,7 @@
 #include "NetworkTypes.h"
 #include "../net/SendContract.h"
 
+#include <cstddef>
 #include <deque>
 #include <span>
 #include <unordered_set>
@@ -66,6 +67,8 @@ namespace network
         const std::string& GetHostIp() const { return hostIp; }
         unsigned short GetTcpPort() const { return tcpPort; }
         unsigned short GetUdpPort() const { return hostUdpPort; }
+
+        static constexpr std::size_t ROOM_CODE_LENGTH = 8;
 
         static bool EncodeRoomCode(const std::string& ip, std::string& outCode);
         static bool DecodeRoomCode(const std::string& code, std::string& outIp);

@@ -290,11 +290,7 @@ namespace pong_test
                 (key >= '0' && key <= '9') ||
                 (key >= 'A' && key <= 'F');
 
-            const bool separator = key == '-' && code.size() == 4;
-            const bool hasSeparator = code.find('-') != std::string::npos;
-            const std::size_t maxLength = hasSeparator || separator ? 9 : 8;
-
-            if ((hexDigit || separator) && code.size() < maxLength)
+            if (hexDigit && code.size() < network::CSessionMgr::ROOM_CODE_LENGTH)
             {
                 code.push_back(static_cast<char>(key));
                 std::cout << static_cast<char>(key) << std::flush;
