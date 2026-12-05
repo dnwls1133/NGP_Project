@@ -2,6 +2,7 @@
 #include "CScene.h"
 #include "../host/HostSimCore.h"
 #include <deque>
+#include <unordered_set>
 
 
 class CSound;
@@ -52,6 +53,7 @@ private:
     bool m_bBossBgmPlayed = false;
     bool m_bBossDefeated = false;
     bool m_bResultSent = false;
+    std::unordered_set<protocol::ObjectId> m_despawnedObjectIds;
     void EvaluateHostMatchOutcome();
     void SendMatchResultOnce(protocol::MatchOutcome outcome);
     std::deque<protocol::Message> m_pendingItemEvents;

@@ -363,10 +363,11 @@ void CScene_Stage01::update()
 
     if (m_bClear)
     {
-        if (m_fClearAcc == 0.f)
-        {
+        if (!m_bResultSent)
             SendMatchResultOnce(protocol::MatchOutcome::VICTORY);
 
+        if (m_fClearAcc == 0.f)
+        {
             m_pHud->SetActive(false);
             CRankMgr::GetInst()->SetPlayer(nullptr);
             CSoundMgr::GetInst()->PlayBGM(m_pClearTheme, false);
@@ -393,10 +394,11 @@ void CScene_Stage01::update()
     }
     else if (m_bFail)
     {
-        if (m_fClearAcc == 0.f)
-        {
+        if (!m_bResultSent)
             SendMatchResultOnce(protocol::MatchOutcome::DEFEAT);
 
+        if (m_fClearAcc == 0.f)
+        {
             m_pHud->SetActive(false);
 
             CSoundMgr::GetInst()->PlayBGM(m_pFailTheme, false);
@@ -670,6 +672,9 @@ void CScene_Stage01::update()
                 {
                     consumed = true;
 
+                    if (m_despawnedObjectIds.find(spawn.objectId) != m_despawnedObjectIds.end())
+                        continue;
+
                     if (spawn.kind == protocol::NetObjectKind::PLAYER && spawn.ownerPlayerId < m_remotePlayers.size())
                     {
                         auto& remote = m_remotePlayers[spawn.ownerPlayerId];
@@ -751,6 +756,7 @@ void CScene_Stage01::update()
                 if (session.TryReceiveDespawn(despawn, header))
                 {
                     consumed = true;
+                    m_despawnedObjectIds.insert(despawn.objectId);
 
                     // despawn.objectId의 객체를 제거하는 코드 연결
                     if (CObject* obj = FindObjectById(despawn.objectId))
@@ -799,7 +805,8 @@ void CScene_Stage01::update()
                         if (combat.kind == protocol::CombatEventKind::DAMAGE_APPLIED && combat.sourceObjectId != 0)
                         {
                             auto* missile = dynamic_cast<CMissile*>(FindObjectById(combat.sourceObjectId));
-                            if (missile == nullptr || missile->IsDead())
+                            if ((missile == nullptr || missile->IsDead())
+                                && m_despawnedObjectIds.find(combat.sourceObjectId) == m_despawnedObjectIds.end())
                             {
                                 if (auto* target = FindObjectById(combat.targetObjectId))
                                 {
@@ -836,6 +843,9 @@ void CScene_Stage01::update()
 
                     for (const auto& object : snapshot.objects)
                     {
+                        if (m_despawnedObjectIds.find(object.objectId) != m_despawnedObjectIds.end())
+                            continue;
+
                         if (object.kind == protocol::NetObjectKind::MONSTER)
                         {
                             if (auto* mon = dynamic_cast<CMonster*>(FindObjectById(object.objectId)))
@@ -976,6 +986,8 @@ void CScene_Stage01::render(HDC _dc)
 }
 void CScene_Stage01::Enter()
 {
+    m_despawnedObjectIds.clear();
+
     // Warm the shared texture cache before combat, using the actual animation assets.
     // Only temporary playback objects are destroyed; CResMgr retains the textures.
     {
@@ -1140,6 +1152,7 @@ void CScene_Stage01::Exit()
     m_fClearAcc = 0.f;
     m_vEvents.clear();
     m_pendingSpawns.clear();
+    m_despawnedObjectIds.clear();
     m_bBossBgmPlayed = false;
     m_bBossDefeated = false;
     m_bResultSent = false;

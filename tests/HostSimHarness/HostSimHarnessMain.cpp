@@ -1842,6 +1842,78 @@ namespace
                 counters);
         }
     }
+
+    void RunHostSim1204Suite(TestCounters& counters)
+    {
+        using namespace host;
+        using namespace protocol;
+
+        // 1. 주간 전체 회귀: 동시 공격·아이템 경합·동일 틱 승패(VICTORY 우선, RESULT 1회)·씬 종료·새 세션 전환·이전 세션 거부
+        {
+            InputScript script;
+            CaptureSink sink;
+            HostSimEngine engine{ 1000 };
+
+            const ObjectId p0Id = engine.RequestSpawn(NetObjectKind::PLAYER, 1, 0, FixedVec2{ 10'000, 30'000 }, {}, 1, 10);
+            const ObjectId p1Id = engine.RequestSpawn(NetObjectKind::PLAYER, 1, 1, FixedVec2{ 20'000, 30'000 }, {}, 1, 10);
+            const ObjectId monId = engine.RequestSpawn(NetObjectKind::MONSTER, 1, INVALID_PLAYER_SLOT, FixedVec2{ 15'000, 20'000 }, {}, 10, 1);
+            const ObjectId bossId = engine.RequestSpawn(NetObjectKind::MONSTER, MONSTER_SUBTYPE_BOSS, INVALID_PLAYER_SLOT, FixedVec2{ 27'000, 10'000 }, {}, 100, 1);
+            const ObjectId itemId = engine.RequestSpawn(NetObjectKind::ITEM, 1, INVALID_PLAYER_SLOT, FixedVec2{ 15'000, 30'000 }, {}, 1, 0);
+            const ObjectId proj0 = engine.RequestSpawn(NetObjectKind::PROJ_PLAYER, 1, 0, FixedVec2{ 15'000, 20'000 }, {}, 1, 10);
+            const ObjectId proj1 = engine.RequestSpawn(NetObjectKind::PROJ_PLAYER, 1, 1, FixedVec2{ 15'000, 20'000 }, {}, 1, 10);
+            const ObjectId projBoss = engine.RequestSpawn(NetObjectKind::PROJ_PLAYER, 1, 1, FixedVec2{ 27'000, 10'000 }, {}, 1, 100);
+            engine.FlushLifecycleAtTickEnd(sink);
+
+            // 동시 공격({proj1, proj0} 역순) & 동시 아이템({1, 0} 역순) -> 모두 P0 확정
+            const std::size_t monHits = engine.ResolveSimultaneousProjectileHits(monId, { proj1, proj0 }, sink);
+            const PlayerSlot itemWinner = engine.ResolveItemPickup(itemId, { 1, 0 }, sink);
+
+            // 동일 틱 전원 사망 + 보스 처치 -> 연속 5틱 진행 후 VICTORY 우선 & RESULT 1회(1750점)
+            engine.ApplyDamageToPlayer(0, 1);
+            engine.ApplyDamageToPlayer(1, 1);
+            engine.ApplyProjectileHit(projBoss, bossId, sink);
+            engine.StepFrame(83'334, script, sink);
+
+            int resultCount = 0;
+            Message staleResultMsg{};
+            ResultPayload resultPayload{};
+            for (const auto& entry : sink.GetCapturedMessages())
+            {
+                if (entry.channel == net::Channel::Tcp && entry.message.header.type == MessageType::RESULT)
+                {
+                    ++resultCount;
+                    staleResultMsg = entry.message;
+                    resultPayload = std::get<ResultPayload>(entry.message.payload);
+                }
+            }
+
+            // 대기 생성·삭제가 남은 상태에서 씬 종료 -> 모든 활성 객체·결과 초기화
+            engine.RequestSpawn(NetObjectKind::MONSTER, 1, INVALID_PLAYER_SLOT, FixedVec2{ 10'000, 10'000 });
+            engine.TransitionScene();
+            const bool sceneClean =
+                engine.GetActiveObjects().empty()
+                && !engine.GetTeamOutcome().has_value()
+                && (engine.FindObjectById(p0Id) == nullptr)
+                && (engine.FindObjectById(p1Id) == nullptr);
+
+            // 새 세션(1001) 전환: 동일 세션(1001) 재시작 거부, 이전 세션(1000) RESULT 거부, 새 ObjectId 1부터 발급
+            sink.GetInnerFakeSink().Stop();
+            const bool resetOk = engine.ResetSession(1001);
+            sink.Clear();
+            const bool sameRejected = !engine.ResetSession(1001);
+            const bool staleRejected = !engine.AcceptSessionMessage(staleResultMsg);
+            const ObjectId freshP0 = engine.RequestSpawn(NetObjectKind::PLAYER, 1, 0, FixedVec2{ 10'000, 30'000 });
+
+            Check(monHits == 1 && itemWinner == 0
+                && resultCount == 1
+                && resultPayload.outcome == MatchOutcome::VICTORY
+                && resultPayload.finalTeamScore == 1750
+                && sceneClean && resetOk && sameRejected && staleRejected && freshP0 == 1,
+                "HostSim1204: Full regression passes across simultaneous combat/pickup, same-tick VICTORY, scene exit, and new session isolation",
+                counters);
+        }
+    }
+
 }
 
 int main()
@@ -1875,6 +1947,7 @@ int main()
     RunHostSim1201Suite(counters);
     RunHostSim1202Suite(counters);
     RunHostSim1203Suite(counters);
+    RunHostSim1204Suite(counters);
 
 
     std::cout << "-------------------------------------------------------------------\n";

@@ -185,6 +185,8 @@ void CAnimation::Load(const wstring& _strRelativePath)
     FILE* pFile = nullptr;
     _wfopen_s(&pFile, strFilePath.c_str(), L"rb");
     assert(pFile);
+    if (pFile == nullptr)
+        return;
 
     //Animation 의 이름을 읽어온다.
     string str;
