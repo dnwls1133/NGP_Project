@@ -448,7 +448,9 @@ FodyWeavers.xsd
 # Generated Unity build sources
 /Engine/Unity/
 
-# Debug output
+# Build output and intermediate files
+/Out/
+/Intermediate/
 /Output/bin_debug/
 
 # Local project documentation

@@ -22,9 +22,7 @@ void CPathMgr::init()
 		std::abort();
 	}
 	const auto executableDir = std::filesystem::path(path.data()).parent_path();
-	const auto resourceDir = executableDir.filename() == L"Resource"
-		? executableDir : executableDir.parent_path() / L"Resource";
-	m_resourcePath = resourceDir.wstring() + L"\\";
+	m_resourcePath = executableDir.wstring() + L"\\";
 	m_contentPath = (executableDir / L"content").wstring() + L"\\";
 }
 

@@ -72,15 +72,10 @@
     <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
   </ImportGroup>
   <PropertyGroup Label="UserMacros" />
+  <Import Project="..\BuildPaths.props" />
   <PropertyGroup>
-    <LocalDebuggerWorkingDirectory>$(SolutionDir)Output\Resource\</LocalDebuggerWorkingDirectory>
     <DebuggerFlavor>WindowsLocalDebugger</DebuggerFlavor>
-  </PropertyGroup>
-  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
-    <OutDir>$(SolutionDir)Output\bin_debug\</OutDir>
-  </PropertyGroup>
-  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
-    <OutDir>$(SolutionDir)Output\Resource\</OutDir>
+    <EngineResourceSource>$(MSBuildProjectDirectory)\..\Output\Resource\</EngineResourceSource>
   </PropertyGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">
     <ClCompile>
@@ -128,7 +123,7 @@
       <PrecompiledHeaderFile>pch.h</PrecompiledHeaderFile>
       <MultiProcessorCompilation>true</MultiProcessorCompilation>
       <MinFilesInUnityFile>8</MinFilesInUnityFile>
-      <UnityFilesDirectory>$(ProjectDir)\Unity\</UnityFilesDirectory>
+      <UnityFilesDirectory>$(IntDir)Unity\</UnityFilesDirectory>
       <LanguageStandard>stdcpp20</LanguageStandard>
       <DisableSpecificWarnings>
       </DisableSpecificWarnings>
@@ -148,7 +143,7 @@
       <ConformanceMode>true</ConformanceMode>
       <MultiProcessorCompilation>true</MultiProcessorCompilation>
       <MinFilesInUnityFile>8</MinFilesInUnityFile>
-      <UnityFilesDirectory>$(ProjectDir)\Unity\</UnityFilesDirectory>
+      <UnityFilesDirectory>$(IntDir)Unity\</UnityFilesDirectory>
       <LanguageStandard>stdcpp20</LanguageStandard>
       <DisableSpecificWarnings>
       </DisableSpecificWarnings>
@@ -340,13 +335,16 @@
     <Image Include="small.ico" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
-  <Target Name="CopyEngineContent" AfterTargets="Build" Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
-    <ItemGroup>
-      <EngineContentFile Include="$(SolutionDir)Output\Resource\content\**\*" />
-    </ItemGroup>
+  <ItemGroup>
+    <EngineContentFile Include="$(EngineResourceSource)content\**\*" />
+  </ItemGroup>
+  <Target Name="CopyEngineContent" AfterTargets="Build">
     <Copy SourceFiles="@(EngineContentFile)"
           DestinationFiles="@(EngineContentFile->'$(OutDir)content\%(RecursiveDir)%(Filename)%(Extension)')"
           SkipUnchangedFiles="true" />
+    <Copy SourceFiles="$(EngineResourceSource)Ranking.txt"
+          DestinationFolder="$(OutDir)"
+          Condition="!Exists('$(OutDir)Ranking.txt')" />
   </Target>
   <ImportGroup Label="ExtensionTargets">
   </ImportGroup>
