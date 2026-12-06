@@ -1,0 +1,351 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup Label="ProjectConfigurations">
+    <ProjectConfiguration Include="Debug|Win32">
+      <Configuration>Debug</Configuration>
+      <Platform>Win32</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="Release|Win32">
+      <Configuration>Release</Configuration>
+      <Platform>Win32</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="Debug|x64">
+      <Configuration>Debug</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="Release|x64">
+      <Configuration>Release</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+  </ItemGroup>
+  <PropertyGroup Label="Globals">
+    <VCProjectVersion>17.0</VCProjectVersion>
+    <Keyword>Win32Proj</Keyword>
+    <ProjectGuid>{6823bf02-0b66-4e14-9f05-ec7e97e6aa7a}</ProjectGuid>
+    <RootNamespace>Game</RootNamespace>
+    <WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'" Label="Configuration">
+    <ConfigurationType>Application</ConfigurationType>
+    <UseDebugLibraries>true</UseDebugLibraries>
+    <PlatformToolset>v143</PlatformToolset>
+    <CharacterSet>Unicode</CharacterSet>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|Win32'" Label="Configuration">
+    <ConfigurationType>Application</ConfigurationType>
+    <UseDebugLibraries>false</UseDebugLibraries>
+    <PlatformToolset>v143</PlatformToolset>
+    <WholeProgramOptimization>true</WholeProgramOptimization>
+    <CharacterSet>Unicode</CharacterSet>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'" Label="Configuration">
+    <ConfigurationType>Application</ConfigurationType>
+    <UseDebugLibraries>true</UseDebugLibraries>
+    <PlatformToolset>v143</PlatformToolset>
+    <CharacterSet>Unicode</CharacterSet>
+    <EnableUnitySupport>false</EnableUnitySupport>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'" Label="Configuration">
+    <ConfigurationType>Application</ConfigurationType>
+    <UseDebugLibraries>false</UseDebugLibraries>
+    <PlatformToolset>v143</PlatformToolset>
+    <WholeProgramOptimization>true</WholeProgramOptimization>
+    <CharacterSet>Unicode</CharacterSet>
+    <EnableUnitySupport>false</EnableUnitySupport>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
+  <ImportGroup Label="ExtensionSettings">
+  </ImportGroup>
+  <ImportGroup Label="Shared">
+  </ImportGroup>
+  <ImportGroup Label="PropertySheets" Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">
+    <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
+  </ImportGroup>
+  <ImportGroup Label="PropertySheets" Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">
+    <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
+  </ImportGroup>
+  <ImportGroup Label="PropertySheets" Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
+    <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
+  </ImportGroup>
+  <ImportGroup Label="PropertySheets" Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
+    <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
+  </ImportGroup>
+  <PropertyGroup Label="UserMacros" />
+  <PropertyGroup>
+    <OutDir>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '..', 'Out', '$(Platform)', '$(Configuration)', '$(ProjectName)'))</OutDir>
+    <IntDir>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '..', 'Intermediate', '$(Platform)', '$(Configuration)', '$(ProjectName)'))</IntDir>
+    <LocalDebuggerWorkingDirectory>$(OutDir)</LocalDebuggerWorkingDirectory>
+    <DebuggerFlavor>WindowsLocalDebugger</DebuggerFlavor>
+  </PropertyGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">
+    <ClCompile>
+      <WarningLevel>Level3</WarningLevel>
+      <SDLCheck>true</SDLCheck>
+      <PreprocessorDefinitions>WIN32;_DEBUG;_WINDOWS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <ConformanceMode>true</ConformanceMode>
+      <LanguageStandard>stdcpp20</LanguageStandard>
+      <MultiProcessorCompilation>true</MultiProcessorCompilation>
+      <PrecompiledHeader>Use</PrecompiledHeader>
+      <PrecompiledHeaderFile>Pch.h</PrecompiledHeaderFile>
+    </ClCompile>
+    <Link>
+      <SubSystem>Windows</SubSystem>
+      <GenerateDebugInformation>true</GenerateDebugInformation>
+    </Link>
+  </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">
+    <ClCompile>
+      <WarningLevel>Level3</WarningLevel>
+      <FunctionLevelLinking>true</FunctionLevelLinking>
+      <IntrinsicFunctions>true</IntrinsicFunctions>
+      <SDLCheck>true</SDLCheck>
+      <PreprocessorDefinitions>WIN32;NDEBUG;_WINDOWS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <ConformanceMode>true</ConformanceMode>
+      <LanguageStandard>stdcpp20</LanguageStandard>
+      <MultiProcessorCompilation>true</MultiProcessorCompilation>
+      <PrecompiledHeader>Use</PrecompiledHeader>
+      <PrecompiledHeaderFile>Pch.h</PrecompiledHeaderFile>
+    </ClCompile>
+    <Link>
+      <SubSystem>Windows</SubSystem>
+      <EnableCOMDATFolding>true</EnableCOMDATFolding>
+      <OptimizeReferences>true</OptimizeReferences>
+      <GenerateDebugInformation>true</GenerateDebugInformation>
+    </Link>
+  </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
+    <ClCompile>
+      <WarningLevel>Level3</WarningLevel>
+      <SDLCheck>true</SDLCheck>
+      <PreprocessorDefinitions>_DEBUG;_WINDOWS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <ConformanceMode>true</ConformanceMode>
+      <PrecompiledHeader>Use</PrecompiledHeader>
+      <PrecompiledHeaderFile>Pch.h</PrecompiledHeaderFile>
+      <MultiProcessorCompilation>true</MultiProcessorCompilation>
+      <MinFilesInUnityFile>8</MinFilesInUnityFile>
+      <UnityFilesDirectory>$(IntDir)Unity\</UnityFilesDirectory>
+      <LanguageStandard>stdcpp20</LanguageStandard>
+      <DisableSpecificWarnings>
+      </DisableSpecificWarnings>
+    </ClCompile>
+    <Link>
+      <SubSystem>Windows</SubSystem>
+      <GenerateDebugInformation>true</GenerateDebugInformation>
+    </Link>
+  </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
+    <ClCompile>
+      <WarningLevel>Level3</WarningLevel>
+      <FunctionLevelLinking>true</FunctionLevelLinking>
+      <IntrinsicFunctions>true</IntrinsicFunctions>
+      <SDLCheck>true</SDLCheck>
+      <PreprocessorDefinitions>NDEBUG;_WINDOWS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <ConformanceMode>true</ConformanceMode>
+      <MultiProcessorCompilation>true</MultiProcessorCompilation>
+      <MinFilesInUnityFile>8</MinFilesInUnityFile>
+      <UnityFilesDirectory>$(IntDir)Unity\</UnityFilesDirectory>
+      <LanguageStandard>stdcpp20</LanguageStandard>
+      <DisableSpecificWarnings>
+      </DisableSpecificWarnings>
+      <PrecompiledHeader>Use</PrecompiledHeader>
+      <PrecompiledHeaderFile>Pch.h</PrecompiledHeaderFile>
+    </ClCompile>
+    <Link>
+      <SubSystem>Windows</SubSystem>
+      <EnableCOMDATFolding>true</EnableCOMDATFolding>
+      <OptimizeReferences>true</OptimizeReferences>
+      <GenerateDebugInformation>true</GenerateDebugInformation>
+    </Link>
+  </ItemDefinitionGroup>
+  <ItemGroup>
+    <ClInclude Include="..\Shared\Protocol\PacketCodec.h" />
+    <ClInclude Include="..\Shared\Protocol\ProtocolTypes.h" />
+    <ClInclude Include="Sources\AI.h" />
+    <ClInclude Include="Sources\CAnimation.h" />
+    <ClInclude Include="Sources\CAnimator.h" />
+    <ClInclude Include="Sources\CAttackState.h" />
+    <ClInclude Include="Sources\CBackground.h" />
+    <ClInclude Include="Sources\CBosPatorl4STate.h" />
+    <ClInclude Include="Sources\CBossPatorl1STate.h" />
+    <ClInclude Include="Sources\CBossPatorl2STate.h" />
+    <ClInclude Include="Sources\CBossPatorl3STate.h" />
+    <ClInclude Include="Sources\CBtnUI.h" />
+    <ClInclude Include="Sources\CCamera.h" />
+    <ClInclude Include="Sources\CCollider.h" />
+    <ClInclude Include="Sources\CColliderMgr.h" />
+    <ClInclude Include="Sources\CCore.h" />
+    <ClInclude Include="Sources\CDeadState.h" />
+    <ClInclude Include="Sources\CEenemi0.h" />
+    <ClInclude Include="Sources\CEventMgr.h" />
+    <ClInclude Include="Sources\CExposion.h" />
+    <ClInclude Include="Sources\CMenuTransition.h" />
+    <ClInclude Include="Sources\CTransitionBase.h" />
+    <ClInclude Include="Sources\CLoadingTransition.h" />
+    <ClInclude Include="Sources\CNetworkMgr.h" />
+    <ClInclude Include="Sources\CSessionMgr.h" />
+    <ClInclude Include="Sources\Common.h" />
+    <ClInclude Include="Sources\CRankMgr.h" />
+    <ClInclude Include="Sources\CIdleState.h" />
+    <ClInclude Include="Sources\CItem.h" />
+    <ClInclude Include="Sources\CKeyMgr.h" />
+    <ClInclude Include="Sources\CMenuItem.h" />
+    <ClInclude Include="Sources\CMissile.h" />
+    <ClInclude Include="Sources\CMonFactory.h" />
+    <ClInclude Include="Sources\CMonster.h" />
+    <ClInclude Include="Sources\CObject.h" />
+    <ClInclude Include="Sources\CPanelUI.h" />
+    <ClInclude Include="Sources\CPathMgr.h" />
+    <ClInclude Include="Sources\CPatorl1State.h" />
+    <ClInclude Include="Sources\CPatorl2State.h" />
+    <ClInclude Include="Sources\CPatorl3State.h" />
+    <ClInclude Include="Sources\CPatorl4State.h" />
+    <ClInclude Include="Sources\CPlayer.h" />
+    <ClInclude Include="Sources\CPlayerDead.h" />
+    <ClInclude Include="Sources\CResMgr.h" />
+    <ClInclude Include="Sources\CResource.h" />
+    <ClInclude Include="Sources\CRunState.h" />
+    <ClInclude Include="Sources\CScene.h" />
+    <ClInclude Include="Sources\CSceneMgr.h" />
+    <ClInclude Include="Sources\CSceneCredits.h" />
+    <ClInclude Include="Sources\CSceneManual.h" />
+    <ClInclude Include="Sources\CSceneRanking.h" />
+    <ClInclude Include="Sources\CSceneStage01.h" />
+    <ClInclude Include="Sources\CSceneStart.h" />
+    <ClInclude Include="Sources\CSceneTitle.h" />
+    <ClInclude Include="Sources\CSceneTool.h" />
+    <ClInclude Include="Sources\CSound.h" />
+    <ClInclude Include="Sources\CSoundMgr.h" />
+    <ClInclude Include="Sources\CStageCard.h" />
+    <ClInclude Include="Sources\CStageHUD.h" />
+    <ClInclude Include="Sources\CState.h" />
+    <ClInclude Include="Sources\CTexture.h" />
+    <ClInclude Include="Sources\CTile.h" />
+    <ClInclude Include="Sources\CTimeMgr.h" />
+    <ClInclude Include="Sources\CTitleTransition.h" />
+    <ClInclude Include="Sources\CTitleMenu.hpp" />
+    <ClInclude Include="Sources\CTitleLogo.h" />
+    <ClInclude Include="Sources\CTraceState.h" />
+    <ClInclude Include="Sources\CUI.h" />
+    <ClInclude Include="Sources\CUIMgr.h" />
+    <ClInclude Include="Sources\Define.h" />
+    <ClInclude Include="Sources\Game.h" />
+    <ClInclude Include="Sources\Framework.h" />
+    <ClInclude Include="Sources\Func.h" />
+    <ClInclude Include="Sources\MissileMgr.h" />
+    <ClInclude Include="Sources\NetworkTypes.h" />
+    <ClInclude Include="Sources\Pch.h" />
+    <ClInclude Include="Sources\Resource.h" />
+    <ClInclude Include="Sources\CSceneLobby.h" />
+    <ClInclude Include="Sources\SelectGDI.h" />
+    <ClInclude Include="Sources\Struct.h" />
+    <ClInclude Include="Sources\TargetVer.h" />
+  </ItemGroup>
+  <ItemGroup>
+    <ClCompile Include="..\Shared\Protocol\PacketCodec.cpp">
+      <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">NotUsing</PrecompiledHeader>
+      <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">NotUsing</PrecompiledHeader>
+      <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">NotUsing</PrecompiledHeader>
+      <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Release|x64'">NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="Sources\AI.cpp" />
+    <ClCompile Include="Sources\CAnimation.cpp" />
+    <ClCompile Include="Sources\CAnimator.cpp" />
+    <ClCompile Include="Sources\CAttackState.cpp" />
+    <ClCompile Include="Sources\CBackground.cpp" />
+    <ClCompile Include="Sources\CBosPatorl4STate.cpp" />
+    <ClCompile Include="Sources\CBossPatorl1STate.cpp" />
+    <ClCompile Include="Sources\CBossPatorl2STate.cpp" />
+    <ClCompile Include="Sources\CBossPatorl3STate.cpp" />
+    <ClCompile Include="Sources\CBtnUI.cpp" />
+    <ClCompile Include="Sources\CCamera.cpp" />
+    <ClCompile Include="Sources\CCollider.cpp" />
+    <ClCompile Include="Sources\CColliderMgr.cpp" />
+    <ClCompile Include="Sources\CCore.cpp" />
+    <ClCompile Include="Sources\CDeadState.cpp" />
+    <ClCompile Include="Sources\CEenemi0.cpp" />
+    <ClCompile Include="Sources\CEventMgr.cpp" />
+    <ClCompile Include="Sources\CExposion.cpp" />
+    <ClCompile Include="Sources\CMenuTransition.cpp" />
+    <ClCompile Include="Sources\CTransitionBase.cpp" />
+    <ClCompile Include="Sources\CLoadingTransition.cpp" />
+    <ClCompile Include="Sources\CNetworkMgr.cpp" />
+    <ClCompile Include="Sources\CSessionMgr.cpp" />
+    <ClCompile Include="Sources\CRankMgr.cpp" />
+    <ClCompile Include="Sources\CIdleState.cpp" />
+    <ClCompile Include="Sources\CItem.cpp" />
+    <ClCompile Include="Sources\CKeyMgr.cpp" />
+    <ClCompile Include="Sources\CMenuItem.cpp" />
+    <ClCompile Include="Sources\CMissile.cpp" />
+    <ClCompile Include="Sources\CMonFactory.cpp" />
+    <ClCompile Include="Sources\CMonster.cpp" />
+    <ClCompile Include="Sources\CObject.cpp" />
+    <ClCompile Include="Sources\CPanelUI.cpp" />
+    <ClCompile Include="Sources\CPathMgr.cpp" />
+    <ClCompile Include="Sources\CPatorl1State.cpp" />
+    <ClCompile Include="Sources\CPatorl2State.cpp" />
+    <ClCompile Include="Sources\CPatorl3State.cpp" />
+    <ClCompile Include="Sources\CPatorl4State.cpp" />
+    <ClCompile Include="Sources\CPlayer.cpp" />
+    <ClCompile Include="Sources\CPlayerDead.cpp" />
+    <ClCompile Include="Sources\CResMgr.cpp" />
+    <ClCompile Include="Sources\CResource.cpp" />
+    <ClCompile Include="Sources\CRunState.cpp" />
+    <ClCompile Include="Sources\CScene.cpp" />
+    <ClCompile Include="Sources\CSceneMgr.cpp" />
+    <ClCompile Include="Sources\CSceneCredits.cpp" />
+    <ClCompile Include="Sources\CSceneManual.cpp" />
+    <ClCompile Include="Sources\CSceneRanking.cpp" />
+    <ClCompile Include="Sources\CSceneStage01.cpp" />
+    <ClCompile Include="Sources\CSceneStart.cpp" />
+    <ClCompile Include="Sources\CSceneTitle.cpp" />
+    <ClCompile Include="Sources\CSceneTool.cpp" />
+    <ClCompile Include="Sources\CSound.cpp" />
+    <ClCompile Include="Sources\CSoundMgr.cpp" />
+    <ClCompile Include="Sources\CStageCard.cpp" />
+    <ClCompile Include="Sources\CStageHUD.cpp" />
+    <ClCompile Include="Sources\CState.cpp" />
+    <ClCompile Include="Sources\CTexture.cpp" />
+    <ClCompile Include="Sources\CTile.cpp" />
+    <ClCompile Include="Sources\CTimeMgr.cpp" />
+    <ClCompile Include="Sources\CTitleTransition.cpp" />
+    <ClCompile Include="Sources\CTitleLogo.cpp" />
+    <ClCompile Include="Sources\CTraceState.cpp" />
+    <ClCompile Include="Sources\CUI.cpp" />
+    <ClCompile Include="Sources\CUIMgr.cpp" />
+    <ClCompile Include="Sources\Game.cpp" />
+    <ClCompile Include="Sources\Func.cpp" />
+    <ClCompile Include="Sources\MissileMgr.cpp" />
+    <ClCompile Include="Sources\Pch.cpp">
+      <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">Create</PrecompiledHeader>
+      <PrecompiledHeaderFile Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">Pch.h</PrecompiledHeaderFile>
+      <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">Create</PrecompiledHeader>
+      <PrecompiledHeaderFile Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">Pch.h</PrecompiledHeaderFile>
+      <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Release|x64'">Create</PrecompiledHeader>
+      <PrecompiledHeaderFile Condition="'$(Configuration)|$(Platform)'=='Release|x64'">Pch.h</PrecompiledHeaderFile>
+      <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">Create</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="Sources\CSceneLobby.cpp" />
+    <ClCompile Include="Sources\SelectGDI.cpp" />
+  </ItemGroup>
+  <ItemGroup>
+    <ResourceCompile Include="Sources\Game.rc">
+      <AdditionalIncludeDirectories>$(ProjectDir)Sources;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+    </ResourceCompile>
+  </ItemGroup>
+  <ItemGroup>
+    <Image Include="Sources\Game.ico" />
+    <Image Include="Sources\Small.ico" />
+  </ItemGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+  <ItemGroup>
+    <GameResourceFile Include="$(MSBuildProjectDirectory)\Resources\**\*" />
+  </ItemGroup>
+  <Target Name="CopyGameResources" AfterTargets="Build">
+    <Copy SourceFiles="@(GameResourceFile)"
+          DestinationFiles="@(GameResourceFile->'$(OutDir)Resources\%(RecursiveDir)%(Filename)%(Extension)')"
+          SkipUnchangedFiles="true" />
+  </Target>
+  <ImportGroup Label="ExtensionTargets">
+  </ImportGroup>
+</Project>

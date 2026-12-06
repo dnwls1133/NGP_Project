@@ -15,120 +15,120 @@
     </Filter>
   </ItemGroup>
   <ItemGroup>
-    <ClCompile Include="NetHarness.cpp">
+    <ClCompile Include="Sources\NetHarness.cpp">
       <Filter>소스 파일</Filter>
     </ClCompile>
-    <ClCompile Include="HostTest.cpp">
+    <ClCompile Include="Sources\HostTest.cpp">
       <Filter>소스 파일</Filter>
     </ClCompile>
-    <ClCompile Include="ClientTest.cpp">
+    <ClCompile Include="Sources\ClientTest.cpp">
       <Filter>소스 파일</Filter>
     </ClCompile>
-    <ClCompile Include="TestTransport.cpp">
+    <ClCompile Include="Sources\TestTransport.cpp">
       <Filter>소스 파일</Filter>
     </ClCompile>
-    <ClCompile Include="MessageTest.cpp">
+    <ClCompile Include="Sources\MessageTest.cpp">
       <Filter>소스 파일</Filter>
     </ClCompile>
-    <ClCompile Include="ScriptedPeer.cpp">
+    <ClCompile Include="Sources\ScriptedPeer.cpp">
       <Filter>소스 파일</Filter>
     </ClCompile>
-    <ClCompile Include="TcpFramingTest.cpp">
+    <ClCompile Include="Sources\TcpFramingTest.cpp">
       <Filter>소스 파일</Filter>
     </ClCompile>
-    <ClCompile Include="TcpSendTest.cpp">
+    <ClCompile Include="Sources\TcpSendTest.cpp">
       <Filter>소스 파일</Filter>
     </ClCompile>
-    <ClCompile Include="TcpTestSupport.cpp">
+    <ClCompile Include="Sources\TcpTestSupport.cpp">
       <Filter>소스 파일</Filter>
     </ClCompile>
-    <ClCompile Include="..\Engine\CNetworkMgr.cpp">
+    <ClCompile Include="..\Game\Sources\CNetworkMgr.cpp">
       <Filter>소스 파일</Filter>
     </ClCompile>
-    <ClCompile Include="..\shared\protocol\PacketCodec.cpp">
+    <ClCompile Include="..\Shared\Protocol\PacketCodec.cpp">
       <Filter>소스 파일</Filter>
     </ClCompile>
-    <ClCompile Include="NetworkMgrTest.cpp">
+    <ClCompile Include="Sources\NetworkMgrTest.cpp">
       <Filter>소스 파일</Filter>
     </ClCompile>
-    <ClCompile Include="..\Engine\CSessionMgr.cpp">
+    <ClCompile Include="..\Game\Sources\CSessionMgr.cpp">
       <Filter>소스 파일</Filter>
     </ClCompile>
-    <ClCompile Include="GameFlowTest.cpp">
+    <ClCompile Include="Sources\GameFlowTest.cpp">
       <Filter>소스 파일</Filter>
     </ClCompile>
-    <ClCompile Include="PongTest.cpp">
+    <ClCompile Include="Sources\PongTest.cpp">
       <Filter>소스 파일</Filter>
     </ClCompile>
-    <ClCompile Include="PongProtocolAdapter.cpp">
+    <ClCompile Include="Sources\PongProtocolAdapter.cpp">
       <Filter>소스 파일</Filter>
     </ClCompile>
-    <ClCompile Include="PongSimulation.cpp">
+    <ClCompile Include="Sources\PongSimulation.cpp">
       <Filter>소스 파일</Filter>
     </ClCompile>
-    <ClCompile Include="SessionDataTest.cpp">
+    <ClCompile Include="Sources\SessionDataTest.cpp">
       <Filter>소스 파일</Filter>
     </ClCompile>
   </ItemGroup>
   <ItemGroup>
-    <ClInclude Include="HostTest.h">
+    <ClInclude Include="Sources\HostTest.h">
       <Filter>헤더 파일</Filter>
     </ClInclude>
-    <ClInclude Include="ClientTest.h">
+    <ClInclude Include="Sources\ClientTest.h">
       <Filter>헤더 파일</Filter>
     </ClInclude>
-    <ClInclude Include="TestTransport.h">
+    <ClInclude Include="Sources\TestTransport.h">
       <Filter>헤더 파일</Filter>
     </ClInclude>
-    <ClInclude Include="Common.h">
+    <ClInclude Include="Sources\Common.h">
       <Filter>헤더 파일</Filter>
     </ClInclude>
-    <ClInclude Include="MessageTest.h">
+    <ClInclude Include="Sources\MessageTest.h">
       <Filter>헤더 파일</Filter>
     </ClInclude>
-    <ClInclude Include="TestControl.h">
+    <ClInclude Include="Sources\TestControl.h">
       <Filter>헤더 파일</Filter>
     </ClInclude>
-    <ClInclude Include="ScriptedPeer.h">
+    <ClInclude Include="Sources\ScriptedPeer.h">
       <Filter>헤더 파일</Filter>
     </ClInclude>
-    <ClInclude Include="TcpFramingTest.h">
+    <ClInclude Include="Sources\TcpFramingTest.h">
       <Filter>헤더 파일</Filter>
     </ClInclude>
-    <ClInclude Include="TcpSendTest.h">
+    <ClInclude Include="Sources\TcpSendTest.h">
       <Filter>헤더 파일</Filter>
     </ClInclude>
-    <ClInclude Include="TcpTestSupport.h">
+    <ClInclude Include="Sources\TcpTestSupport.h">
       <Filter>헤더 파일</Filter>
     </ClInclude>
-    <ClInclude Include="..\Engine\CNetworkMgr.h">
+    <ClInclude Include="..\Game\Sources\CNetworkMgr.h">
       <Filter>헤더 파일</Filter>
     </ClInclude>
-    <ClInclude Include="..\shared\protocol\PacketCodec.h">
+    <ClInclude Include="..\Shared\Protocol\PacketCodec.h">
       <Filter>헤더 파일</Filter>
     </ClInclude>
-    <ClInclude Include="NetworkMgrTest.h">
+    <ClInclude Include="Sources\NetworkMgrTest.h">
       <Filter>헤더 파일</Filter>
     </ClInclude>
-    <ClInclude Include="..\Engine\CSessionMgr.h">
+    <ClInclude Include="..\Game\Sources\CSessionMgr.h">
       <Filter>헤더 파일</Filter>
     </ClInclude>
-    <ClInclude Include="GameFlowTest.h">
+    <ClInclude Include="Sources\GameFlowTest.h">
       <Filter>헤더 파일</Filter>
     </ClInclude>
-    <ClInclude Include="..\shared\protocol\ProtocolTypes.h">
+    <ClInclude Include="..\Shared\Protocol\ProtocolTypes.h">
       <Filter>헤더 파일</Filter>
     </ClInclude>
-    <ClInclude Include="PongTest.h">
+    <ClInclude Include="Sources\PongTest.h">
       <Filter>헤더 파일</Filter>
     </ClInclude>
-    <ClInclude Include="PongProtocolAdapter.h">
+    <ClInclude Include="Sources\PongProtocolAdapter.h">
       <Filter>헤더 파일</Filter>
     </ClInclude>
-    <ClInclude Include="PongSimulation.h">
+    <ClInclude Include="Sources\PongSimulation.h">
       <Filter>헤더 파일</Filter>
     </ClInclude>
-    <ClInclude Include="SessionDataTest.h">
+    <ClInclude Include="Sources\SessionDataTest.h">
       <Filter>헤더 파일</Filter>
     </ClInclude>
   </ItemGroup>
