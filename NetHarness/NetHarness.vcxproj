@@ -70,12 +70,18 @@
     <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
   </ImportGroup>
   <PropertyGroup Label="UserMacros" />
+  <PropertyGroup>
+    <OutDir>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '..', 'Out', '$(Platform)', '$(Configuration)', '$(ProjectName)'))</OutDir>
+    <IntDir>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '..', 'Intermediate', '$(Platform)', '$(Configuration)', '$(ProjectName)'))</IntDir>
+    <LocalDebuggerWorkingDirectory>$(OutDir)</LocalDebuggerWorkingDirectory>
+  </PropertyGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">
     <ClCompile>
       <WarningLevel>Level3</WarningLevel>
       <SDLCheck>true</SDLCheck>
       <PreprocessorDefinitions>WIN32;_DEBUG;_CONSOLE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <ConformanceMode>true</ConformanceMode>
+      <LanguageStandard>stdcpp20</LanguageStandard>
     </ClCompile>
     <Link>
       <SubSystem>Console</SubSystem>
@@ -90,6 +96,7 @@
       <SDLCheck>true</SDLCheck>
       <PreprocessorDefinitions>WIN32;NDEBUG;_CONSOLE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <ConformanceMode>true</ConformanceMode>
+      <LanguageStandard>stdcpp20</LanguageStandard>
     </ClCompile>
     <Link>
       <SubSystem>Console</SubSystem>
@@ -129,46 +136,46 @@
     </Link>
   </ItemDefinitionGroup>
   <ItemGroup>
-    <ClCompile Include="..\Engine\CNetworkMgr.cpp" />
-    <ClCompile Include="..\Engine\CSessionMgr.cpp" />
-    <ClCompile Include="..\shared\protocol\PacketCodec.cpp" />
-    <ClCompile Include="ClientTest.cpp" />
-    <ClCompile Include="GameFlowTest.cpp" />
-    <ClCompile Include="HostTest.cpp" />
-    <ClCompile Include="MessageTest.cpp" />
-    <ClCompile Include="NetHarness.cpp" />
-    <ClCompile Include="NetworkMgrTest.cpp" />
-    <ClCompile Include="PongProtocolAdapter.cpp" />
-    <ClCompile Include="PongSimulation.cpp" />
-    <ClCompile Include="PongTest.cpp" />
-    <ClCompile Include="ScriptedPeer.cpp" />
-    <ClCompile Include="SessionDataTest.cpp" />
-    <ClCompile Include="TcpFramingTest.cpp" />
-    <ClCompile Include="TcpSendTest.cpp" />
-    <ClCompile Include="TcpTestSupport.cpp" />
-    <ClCompile Include="TestTransport.cpp" />
+    <ClCompile Include="..\Game\Sources\CNetworkMgr.cpp" />
+    <ClCompile Include="..\Game\Sources\CSessionMgr.cpp" />
+    <ClCompile Include="..\Shared\Protocol\PacketCodec.cpp" />
+    <ClCompile Include="Sources\ClientTest.cpp" />
+    <ClCompile Include="Sources\GameFlowTest.cpp" />
+    <ClCompile Include="Sources\HostTest.cpp" />
+    <ClCompile Include="Sources\MessageTest.cpp" />
+    <ClCompile Include="Sources\NetHarness.cpp" />
+    <ClCompile Include="Sources\NetworkMgrTest.cpp" />
+    <ClCompile Include="Sources\PongProtocolAdapter.cpp" />
+    <ClCompile Include="Sources\PongSimulation.cpp" />
+    <ClCompile Include="Sources\PongTest.cpp" />
+    <ClCompile Include="Sources\ScriptedPeer.cpp" />
+    <ClCompile Include="Sources\SessionDataTest.cpp" />
+    <ClCompile Include="Sources\TcpFramingTest.cpp" />
+    <ClCompile Include="Sources\TcpSendTest.cpp" />
+    <ClCompile Include="Sources\TcpTestSupport.cpp" />
+    <ClCompile Include="Sources\TestTransport.cpp" />
   </ItemGroup>
   <ItemGroup>
-    <ClInclude Include="..\Engine\CNetworkMgr.h" />
-    <ClInclude Include="..\Engine\CSessionMgr.h" />
-    <ClInclude Include="..\shared\protocol\PacketCodec.h" />
-    <ClInclude Include="..\shared\protocol\ProtocolTypes.h" />
-    <ClInclude Include="ClientTest.h" />
-    <ClInclude Include="Common.h" />
-    <ClInclude Include="GameFlowTest.h" />
-    <ClInclude Include="HostTest.h" />
-    <ClInclude Include="MessageTest.h" />
-    <ClInclude Include="NetworkMgrTest.h" />
-    <ClInclude Include="PongProtocolAdapter.h" />
-    <ClInclude Include="PongSimulation.h" />
-    <ClInclude Include="PongTest.h" />
-    <ClInclude Include="ScriptedPeer.h" />
-    <ClInclude Include="SessionDataTest.h" />
-    <ClInclude Include="TcpFramingTest.h" />
-    <ClInclude Include="TcpSendTest.h" />
-    <ClInclude Include="TcpTestSupport.h" />
-    <ClInclude Include="TestControl.h" />
-    <ClInclude Include="TestTransport.h" />
+    <ClInclude Include="..\Game\Sources\CNetworkMgr.h" />
+    <ClInclude Include="..\Game\Sources\CSessionMgr.h" />
+    <ClInclude Include="..\Shared\Protocol\PacketCodec.h" />
+    <ClInclude Include="..\Shared\Protocol\ProtocolTypes.h" />
+    <ClInclude Include="Sources\ClientTest.h" />
+    <ClInclude Include="Sources\Common.h" />
+    <ClInclude Include="Sources\GameFlowTest.h" />
+    <ClInclude Include="Sources\HostTest.h" />
+    <ClInclude Include="Sources\MessageTest.h" />
+    <ClInclude Include="Sources\NetworkMgrTest.h" />
+    <ClInclude Include="Sources\PongProtocolAdapter.h" />
+    <ClInclude Include="Sources\PongSimulation.h" />
+    <ClInclude Include="Sources\PongTest.h" />
+    <ClInclude Include="Sources\ScriptedPeer.h" />
+    <ClInclude Include="Sources\SessionDataTest.h" />
+    <ClInclude Include="Sources\TcpFramingTest.h" />
+    <ClInclude Include="Sources\TcpSendTest.h" />
+    <ClInclude Include="Sources\TcpTestSupport.h" />
+    <ClInclude Include="Sources\TestControl.h" />
+    <ClInclude Include="Sources\TestTransport.h" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ImportGroup Label="ExtensionTargets">

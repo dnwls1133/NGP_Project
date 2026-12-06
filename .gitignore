@@ -446,10 +446,11 @@ FodyWeavers.xsd
 *.vsix
 
 # Generated Unity build sources
-/Engine/Unity/
+/Game/Unity/
 
-# Debug output
-/Output/bin_debug/
+# Build output and intermediate files
+/Out/
+/Intermediate/
 
 # Local project documentation
 /docs/

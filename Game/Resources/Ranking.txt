@@ -1,0 +1,21 @@
+[Ranking_Count]
+3
+
+[Record]
+[Score]
+100000
+[Date]
+2026-12-06 12:00:00
+
+[Record]
+[Score]
+80000
+[Date]
+2026-12-06 12:00:00
+
+[Record]
+[Score]
+60000
+[Date]
+2026-12-06 12:00:00
+
