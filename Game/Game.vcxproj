@@ -339,15 +339,12 @@
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ItemGroup>
-    <GameResourceFile Include="$(MSBuildProjectDirectory)\Resources\**\*" Exclude="$(MSBuildProjectDirectory)\Resources\Ranking.txt" />
+    <GameResourceFile Include="$(MSBuildProjectDirectory)\Resources\**\*" />
   </ItemGroup>
   <Target Name="CopyGameResources" AfterTargets="Build">
     <Copy SourceFiles="@(GameResourceFile)"
           DestinationFiles="@(GameResourceFile->'$(OutDir)Resources\%(RecursiveDir)%(Filename)%(Extension)')"
           SkipUnchangedFiles="true" />
-    <Copy SourceFiles="$(MSBuildProjectDirectory)\Resources\Ranking.txt"
-          DestinationFolder="$(OutDir)"
-          Condition="!Exists('$(OutDir)Ranking.txt')" />
   </Target>
   <ImportGroup Label="ExtensionTargets">
   </ImportGroup>

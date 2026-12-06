@@ -1,5 +1,8 @@
 ﻿#include "Pch.h"
 #include "CRankMgr.h"
+
+#include <cerrno>
+
 #include "CPathMgr.h"
 
 CRankMgr::CRankMgr()
@@ -15,12 +18,38 @@ CRankMgr::~CRankMgr()
 void CRankMgr::LoadRanking()
 {
     FILE* pFile = nullptr;
-    const std::wstring path = std::wstring(CPathMgr::GetInst()->GetResourcePath()) + L"Ranking.txt";
-    _wfopen_s(&pFile, path.c_str(), L"rt");
-    if (!pFile) { m_vecGameRankings.clear(); return; }
+    const CPathMgr* pathManager = CPathMgr::GetInst();
+    const std::wstring savedPath = std::wstring(pathManager->GetResourcePath()) + L"Ranking.txt";
+    if (_wfopen_s(&pFile, savedPath.c_str(), L"rt") == ENOENT)
+    {
+        constexpr wchar_t DEFAULT_RANKING_DATE_TIME[] = L"2026-12-06 12:00:00";
+        m_vecGameRankings = {
+            { 100'000, DEFAULT_RANKING_DATE_TIME },
+            { 80'000, DEFAULT_RANKING_DATE_TIME },
+            { 60'000, DEFAULT_RANKING_DATE_TIME }
+        };
+
+        const errno_t createResult = _wfopen_s(&pFile, savedPath.c_str(), L"wtx");
+        if (createResult == 0)
+        {
+            WriteRanking(pFile);
+            fclose(pFile);
+            return;
+        }
+
+        if (createResult != EEXIST || _wfopen_s(&pFile, savedPath.c_str(), L"rt") != 0)
+        {
+            return;
+        }
+    }
+
+    m_vecGameRankings.clear();
+    if (!pFile)
+    {
+        return;
+    }
 
     wchar_t szLine[128];
-    m_vecGameRankings.clear();
 
     while (fgetws(szLine, 128, pFile))
     {
@@ -56,15 +85,7 @@ void CRankMgr::SaveRanking()
     _wfopen_s(&pFile, path.c_str(), L"wt");
     if (!pFile) return;
 
-    fwprintf(pFile, L"[Ranking_Count]\n");
-    fwprintf(pFile, L"%d\n\n", (int)m_vecGameRankings.size());
-
-    for (const auto& rec : m_vecGameRankings) {
-        fwprintf(pFile, L"[Record]\n");
-        fwprintf(pFile, L"[Score]\n%d\n", rec.Score);
-        fwprintf(pFile, L"[Date]\n%ls\n\n", rec.DateTime.c_str());
-    }
-
+    WriteRanking(pFile);
     fclose(pFile);
 }
 
@@ -101,4 +122,18 @@ std::wstring CRankMgr::GetCurrentDateTimeString()
     wcsftime(buffer, sizeof(buffer) / sizeof(wchar_t), L"%Y-%m-%d %H:%M:%S", &localTime);
 
     return std::wstring(buffer);
+}
+
+
+void CRankMgr::WriteRanking(std::FILE* rankingFile) const
+{
+    fwprintf(rankingFile, L"[Ranking_Count]\n");
+    fwprintf(rankingFile, L"%d\n\n", static_cast<int>(m_vecGameRankings.size()));
+
+    for (const RankingData& record : m_vecGameRankings)
+    {
+        fwprintf(rankingFile, L"[Record]\n");
+        fwprintf(rankingFile, L"[Score]\n%d\n", record.Score);
+        fwprintf(rankingFile, L"[Date]\n%ls\n\n", record.DateTime.c_str());
+    }
 }

@@ -1,5 +1,7 @@
 ﻿#pragma once
 
+#include <cstdio>
+
 /**
  * @brief 게임 랭킹 데이터.
  */
@@ -87,6 +89,11 @@ public:
     std::wstring GetCurrentDateTimeString();
 
 private:
+    /**
+     * @brief ?? ???? ?? ??? ?????.
+     */
+    void WriteRanking(std::FILE* rankingFile) const;
+
     /**
      * @brief 게임 랭킹.
      */
