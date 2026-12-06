@@ -25,7 +25,7 @@ void CPathMgr::init()
 	const auto resourceDir = executableDir.filename() == L"Resource"
 		? executableDir : executableDir.parent_path() / L"Resource";
 	m_resourcePath = resourceDir.wstring() + L"\\";
-	m_contentPath = (resourceDir / L"content").wstring() + L"\\";
+	m_contentPath = (executableDir / L"content").wstring() + L"\\";
 }
 
 wstring CPathMgr::GetRelativePath(const wchar_t* _filepath)

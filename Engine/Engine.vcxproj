@@ -340,6 +340,14 @@
     <Image Include="small.ico" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+  <Target Name="CopyEngineContent" AfterTargets="Build" Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
+    <ItemGroup>
+      <EngineContentFile Include="$(SolutionDir)Output\Resource\content\**\*" />
+    </ItemGroup>
+    <Copy SourceFiles="@(EngineContentFile)"
+          DestinationFiles="@(EngineContentFile->'$(OutDir)content\%(RecursiveDir)%(Filename)%(Extension)')"
+          SkipUnchangedFiles="true" />
+  </Target>
   <ImportGroup Label="ExtensionTargets">
   </ImportGroup>
 </Project>
