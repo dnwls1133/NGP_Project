@@ -133,7 +133,7 @@
 - `CScene::render`에서 수행하던 객체 제거를 시뮬레이션 틱 종료 경계로 분리하고, 충돌 쌍·플레이어 슬롯·`ObjectId` 조회표·그룹 벡터를 함께 정리한 뒤 해제한다.
 - 참가자는 삭제된 `ObjectId`를 세션 종료까지 기억하여 지연 도착한 `STATE_SNAPSHOT`으로 인해 삭제된 객체가 부활하지 않게 한다.
 
-## 7. 송신 인터페이스 및 상태 배치 원자 교체 계약 v1 (`Net/SendContract.h`)
+## 7. 송신 인터페이스 및 상태 배치 원자 교체 계약 v1 (`Shared/SendContract.h`)
 
 - **채널 분리 (`net::ISendSink`)**:
   - `EnqueueSend(Channel, const protocol::Message&)`는 단건 메시지 전용이며, `STATE_SNAPSHOT`을 전달하거나 메시지 종류별 전송 경로(`Channel::Udp` 4종 vs `Channel::Tcp` 15종)가 일치하지 않으면 `SendResult::InvalidRequest`로 거부한다(`B06`).

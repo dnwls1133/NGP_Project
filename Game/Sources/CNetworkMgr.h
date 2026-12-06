@@ -1,6 +1,6 @@
 ﻿#pragma once
 #include "NetworkTypes.h"
-#include "../../Net/SendContract.h"
+#include "../../Shared/SendContract.h"
 
 #include <atomic>
 #include <deque>

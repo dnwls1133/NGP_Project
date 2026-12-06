@@ -24,7 +24,7 @@
     <ClInclude Include="..\..\Shared\Protocol\ProtocolTypes.h">
       <Filter>헤더 파일</Filter>
     </ClInclude>
-    <ClInclude Include="..\..\Net\SendContract.h">
+    <ClInclude Include="..\..\Shared\SendContract.h">
       <Filter>헤더 파일</Filter>
     </ClInclude>
   </ItemGroup>

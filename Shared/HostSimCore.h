@@ -7,9 +7,9 @@
 #include <optional>
 #include <vector>
 
-#include "../Net/SendContract.h"
-#include "../Shared/Protocol/PacketCodec.h"
-#include "../Shared/Protocol/ProtocolTypes.h"
+#include "SendContract.h"
+#include "Protocol/PacketCodec.h"
+#include "Protocol/ProtocolTypes.h"
 
 namespace host
 {

@@ -3,7 +3,7 @@
 #include "../../Game/Sources/Define.h"
 #include "../../Game/Sources/CNetworkMgr.h"
 #include "../../Game/Sources/CSessionMgr.h"
-#include "../../Net/SendContract.h"
+#include "../../Shared/SendContract.h"
 #include "TcpTestSupport.h"
 #include "GameFlowTest.h"
 #include "SessionDataTest.h"

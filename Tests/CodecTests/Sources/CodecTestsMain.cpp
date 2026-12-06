@@ -6,7 +6,7 @@
 
 #include "../../../Shared/Protocol/PacketCodec.h"
 #include "../../../Shared/Protocol/ProtocolTypes.h"
-#include "../../../Net/SendContract.h"
+#include "../../../Shared/SendContract.h"
 #include "Fixtures/ProtocolV1Fixtures.h"
 
 namespace

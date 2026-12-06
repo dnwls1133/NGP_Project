@@ -3,7 +3,7 @@
 #include <iostream>
 #include <string_view>
 
-#include "../../../Host/HostSimCore.h"
+#include "../../../Shared/HostSimCore.h"
 
 namespace
 {

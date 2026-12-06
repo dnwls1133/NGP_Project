@@ -1,6 +1,6 @@
 ﻿#pragma once
 
-#include "../../Net/SendContract.h"
+#include "../../Shared/SendContract.h"
 #include <array>
 
 namespace pong_test

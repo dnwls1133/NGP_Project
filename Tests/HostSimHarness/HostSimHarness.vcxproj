@@ -132,8 +132,8 @@
     </Link>
   </ItemDefinitionGroup>
   <ItemGroup>
-    <ClInclude Include="..\..\Host\HostSimCore.h" />
-    <ClInclude Include="..\..\Net\SendContract.h" />
+    <ClInclude Include="..\..\Shared\HostSimCore.h" />
+    <ClInclude Include="..\..\Shared\SendContract.h" />
     <ClInclude Include="..\..\Shared\Protocol\PacketCodec.h" />
     <ClInclude Include="..\..\Shared\Protocol\ProtocolTypes.h" />
   </ItemGroup>

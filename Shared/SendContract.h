@@ -11,8 +11,8 @@
 #include <variant>
 #include <vector>
 
-#include "../Shared/Protocol/PacketCodec.h"
-#include "../Shared/Protocol/ProtocolTypes.h"
+#include "Protocol/PacketCodec.h"
+#include "Protocol/ProtocolTypes.h"
 
 namespace net
 {

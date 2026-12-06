@@ -1,6 +1,6 @@
 ﻿#pragma once
 #include "CScene.h"
-#include "../../Host/HostSimCore.h"
+#include "../../Shared/HostSimCore.h"
 #include <deque>
 #include <unordered_set>
 

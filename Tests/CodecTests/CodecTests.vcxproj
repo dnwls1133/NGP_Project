@@ -132,7 +132,7 @@
     </Link>
   </ItemDefinitionGroup>
   <ItemGroup>
-    <ClInclude Include="..\..\Net\SendContract.h" />
+    <ClInclude Include="..\..\Shared\SendContract.h" />
     <ClInclude Include="..\..\Shared\Protocol\PacketCodec.h" />
     <ClInclude Include="..\..\Shared\Protocol\ProtocolTypes.h" />
     <ClInclude Include="Sources\Fixtures\ProtocolV1Fixtures.h" />

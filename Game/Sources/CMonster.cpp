@@ -24,7 +24,7 @@
 #include "CSoundMgr.h"
 
 #include "CRankMgr.h"
-#include "../../Host/HostSimCore.h"
+#include "../../Shared/HostSimCore.h"
 
 namespace
 {

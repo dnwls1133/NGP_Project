@@ -1,7 +1,7 @@
 ﻿#include "Pch.h"
 #include "CNetworkMgr.h"
 #include "Common.h"
-#include "../../Net/SendContract.h"
+#include "../../Shared/SendContract.h"
 #include "../../Shared/Protocol/PacketCodec.h"
 
 #include <array>
