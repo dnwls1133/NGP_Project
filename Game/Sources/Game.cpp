@@ -33,21 +33,6 @@ int APIENTRY wWinMain(_In_ HINSTANCE hInstance,
     _CrtSetDbgFlag(_CRTDBG_ALLOC_MEM_DF | _CRTDBG_LEAK_CHECK_DF);
     //_crtBreakAlloc();
 
-#ifdef _DEBUG
-    //AllocConsole();
-
-    FILE* pFile{ nullptr };
-    /*freopen_s(&pFile, "CONOUT$", "w", stdout);
-    freopen_s(&pFile, "CONOUT$", "w", stderr);*/
-
-    const auto processId = GetCurrentProcessId();
-    const auto logName = std::format("boss-test-{}.log", processId);
-    const auto errorLogName = std::format("boss-test-{}-errors.log", processId);
-
-    freopen_s(&pFile, logName.c_str(), "w", stdout);
-    freopen_s(&pFile, errorLogName.c_str(), "w", stderr);
-#endif
-
     UNREFERENCED_PARAMETER(hPrevInstance);
     UNREFERENCED_PARAMETER(lpCmdLine);
 
@@ -116,6 +101,9 @@ int APIENTRY wWinMain(_In_ HINSTANCE hInstance,
        
     }
 
+#if defined(_DEBUG) && defined(_WINDOWS)
+    CCore::GetInst()->GetSession().Stop();
+#endif
     return (int) msg.wParam;
 }
 

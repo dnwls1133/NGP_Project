@@ -7,6 +7,19 @@
 
 namespace network
 {
+#if defined(_DEBUG) && defined(_WINDOWS)
+    struct TrafficStats
+    {
+        std::uint64_t tcpTxBytes = 0;
+        std::uint64_t tcpRxBytes = 0;
+        std::uint64_t udpTxBytes = 0;
+        std::uint64_t udpRxBytes = 0;
+        std::size_t maxUdpBytes = 0;
+        std::size_t sendQueue = 0;
+        std::size_t receiveQueue = 0;
+    };
+#endif
+
     enum class NetworkRole
     {
         Host,
